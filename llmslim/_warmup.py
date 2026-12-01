@@ -28,7 +28,8 @@ def warmup() -> None:
     worker's initializer.
 
     It calls no model, reads no file of yours and downloads nothing (tiktoken fetches its encoding the first time
-    it is ever used on a machine, as it would on the first call). It covers the default path only: not
+    it is ever used on a machine, as it would on the first call). When NLTK is installed, this is also where
+    it is imported, which takes seconds because NLTK imports scikit-learn. It covers the default path only: not
     :mod:`llmslim.memory`, and not an embedding or reranking model you opt into. It may be called from any
     thread; a second call returns at once, and a call made while another is running waits for it.
 

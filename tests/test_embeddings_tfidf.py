@@ -139,10 +139,15 @@ def test_compression_keeps_the_same_text_as_with_scikit_learn():
 
 
 def test_importing_llmslim_and_the_default_calls_do_not_import_scikit_learn():
-    """scikit-learn and SciPy made the first compression in a process take seconds; the default path needs neither."""
+    """scikit-learn and SciPy made the first compression in a process take seconds; the default path needs neither.
+
+    NLTK is hidden from the child process, as in an install without the ``nlp`` extra: ``import nltk`` loads
+    scikit-learn and SciPy itself when they are installed, and sentence splitting tries NLTK first.
+    """
     script = textwrap.dedent(
         """
         import json, sys
+        sys.modules["nltk"] = None  # "import nltk" now raises ImportError
         import llmslim
         heavy = lambda: sorted(m for m in ("sklearn", "scipy") if m in sys.modules)
         after_import = heavy()

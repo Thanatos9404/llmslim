@@ -1110,6 +1110,9 @@ encoding on the first count:**
 - **`import llmslim` itself is unchanged:** a median of 411 ms before and 406 ms now in 12 processes that only
   import it, and 447 ms and 448 ms in a separate run of 80 new processes each, taken in turn.
   The new public names load on first use.
+- **With NLTK installed (the `nlp` and `all` extras), the first call is still slow.** Sentence splitting tries
+  NLTK first, and `import nltk` loads scikit-learn and SciPy itself: 3.7 s on this laptop. The tables are for an
+  environment without NLTK. `llmslim.warmup()` pays that import at start-up too.
 - **Still paid on first use, outside this table:** `llmslim.memory` (its first search), and any embedding or
   reranking model you opt into. `rank_tools` (experimental) and the rewrite validator still import
   scikit-learn when they are called.

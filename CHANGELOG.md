@@ -539,7 +539,10 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
     only ones that differ are the JSON documents that `fit` now reads as JSON (see Changed);
   - warm calls are no slower, and `import llmslim` takes what it took: the new public names load on first use;
   - scikit-learn stays a dependency: `rank_tools` (experimental) and the rewrite validator import it when they
-    are called. Its English stop-word list is reproduced in `llmslim/embeddings.py` with its BSD license.
+    are called. Its English stop-word list is reproduced in `llmslim/embeddings.py` with its BSD license;
+  - not fixed: with NLTK installed (the `nlp` and `all` extras), sentence splitting tries NLTK first, and
+    `import nltk` loads scikit-learn and SciPy itself, so the first call still takes seconds there.
+    `llmslim.warmup()` pays that at start-up.
 
   The README has the cold-start numbers next to the warm ones, with the machine and the method.
 - **The chat endpoint (experimental) handles more of what an upstream or a client sends.**

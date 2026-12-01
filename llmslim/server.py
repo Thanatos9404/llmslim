@@ -22,6 +22,11 @@ Every ``/v1`` route needs ``Authorization: Bearer <key>`` when API keys are conf
 addressed to this machine by name (``localhost``, ``127.0.0.1``, ``[::1]``, or a host given with ``--allowed-host``)
 that no other web page sent, so a page the user opens can neither reach it through DNS rebinding nor post to it. Keys
 give full access to every scope, so call the server from your backend, never from a browser.
+
+Token budgets are counted with tiktoken's ``cl100k_base`` unless the server is started with ``--model`` or a search
+or fit request names a ``model``: then they are counted the way that model's family counts (see
+:func:`llmslim.tokens.token_counter_for`). Name the model for Claude, whose prompts hold more tokens than
+``cl100k_base`` counts.
 """
 
 from __future__ import annotations
@@ -62,7 +67,13 @@ from .memory import Memory
 from .memory._core import storage_target
 from .memory._errors import UNAVAILABLE_MESSAGE, store_unavailable
 from .memory.mongo import _scrub, _url_secrets
-from .tokens import count_tokens
+from .tokens import (
+    TokenCounter,
+    count_tokens,
+    get_active_token_counter_name,
+    token_counter_for,
+    use_token_counter,
+)
 
 logger = logging.getLogger("llmslim.server")
 
@@ -77,6 +88,15 @@ MAX_MESSAGES = 1_000
 MIN_KEY_LENGTH = 16
 _SCOPE_KEYS = ("user_id", "agent_id", "run_id")
 _RELEVANCE = ("lexical", "semantic")
+# Longest model name a request may give to count its budget by; real names are far shorter.
+_MAX_MODEL_NAME = 200
+
+
+_MODEL_HELP = (
+    "Count token budgets the way this model does, such as claude-sonnet-4-5 or gpt-4o. Without it they are counted "
+    "with tiktoken's cl100k_base, which counts fewer tokens than Claude does: name the model when the text goes to "
+    "a Claude model. A name that is not recognised counts the default way."
+)
 
 
 def _missing_server_extra() -> ImportError:
@@ -142,6 +162,22 @@ def create_app(
                 400, "invalid_request", f"budget must be a whole number from 1 to {max_budget}"
             )
         return value
+
+    def counter_of(value: Any) -> Optional[TokenCounter]:
+        """The counter a request's ``model`` names, or ``None`` (the memory's own) when it names none."""
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip() or len(value) > _MAX_MODEL_NAME:
+            raise _HTTPError(
+                400,
+                "invalid_request",
+                f"model must be a model name of at most {_MAX_MODEL_NAME} characters",
+            )
+        return token_counter_for(value)
+
+    def counter_name(counter: Optional[TokenCounter]) -> str:
+        with use_token_counter(counter):
+            return get_active_token_counter_name()
 
     def endpoint(
         handler: Callable[[Request], Awaitable[Any]], status: int = 200
@@ -277,6 +313,7 @@ def create_app(
         explain = payload.get("explain")
         if explain is not None and not isinstance(explain, bool):
             raise _HTTPError(400, "invalid_request", "explain must be true or false")
+        counter = counter_of(payload.get("model"))
         context = await run_in_threadpool(
             lambda: memory.search(
                 payload.get("query", ""),
@@ -285,10 +322,14 @@ def create_app(
                 since=payload.get("since"),
                 until=payload.get("until"),
                 explain=bool(explain),
+                token_counter=counter,
                 **_scope(payload),
             )
         )
-        return context.to_dict()
+        found = context.to_dict()
+        if counter is not None:  # the request named a model: say how its tokens were counted
+            found["token_counter"] = counter_name(counter)
+        return found
 
     async def fit(request: Request) -> Dict[str, Any]:
         payload = await body(request)
@@ -298,12 +339,20 @@ def create_app(
         if query is not None and not isinstance(query, str):
             raise _HTTPError(400, "invalid_request", "query must be a string")
         budget = budget_of(payload.get("budget"), 2000)
-        fitted = await run_in_threadpool(fit_text, text, budget, query)
-        return {
-            "text": fitted,
-            "tokens": count_tokens(fitted),
-            "original_tokens": count_tokens(text),
-        }
+        named = counter_of(payload.get("model"))
+        counter = getattr(memory, "token_counter", None) if named is None else named
+        fitted = await run_in_threadpool(
+            lambda: fit_text(text, budget, query, token_counter=counter)
+        )
+        with use_token_counter(counter):
+            result = {
+                "text": fitted,
+                "tokens": count_tokens(fitted),
+                "original_tokens": count_tokens(text),
+            }
+            if named is not None:  # the request named a model: say how its tokens were counted
+                result["token_counter"] = get_active_token_counter_name()
+        return result
 
     async def info(request: Request) -> Dict[str, Any]:
         return {
@@ -499,6 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--budget", type=int, default=2000, help="Default token budget for search (default 2000)."
     )
+    parser.add_argument("--model", default=None, metavar="MODEL", help=_MODEL_HELP)
     parser.add_argument(
         "--allowed-host",
         action="append",
@@ -572,12 +622,13 @@ def chat_upstream_from(
     return ChatUpstream(args.upstream_url, api_key=key, **options)
 
 
-def open_memory(db: str, *, budget: int, program: str) -> Memory:
+def open_memory(db: str, *, budget: int, program: str, model: Optional[str] = None) -> Memory:
     """The memory at ``--db`` for a command that serves it. A store that can't be opened (the database is down, the
     credentials are wrong, its extra is not installed) ends the command with a one-line error instead of a traceback,
-    with the URL's password and secret options removed."""
+    with the URL's password and secret options removed. ``model`` (``--model``) names the model whose tokens budgets
+    are counted in; ``None`` for the default count."""
     try:
-        return Memory(storage_target(db), budget=budget)
+        return Memory(storage_target(db), budget=budget, token_counter=model or None)
     except Exception as error:
         message = f"{type(error).__name__}: {error}"
         if "://" in db:
@@ -618,7 +669,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except ImportError as error:  # pragma: no cover - exercised only without the extra
         raise _missing_server_extra() from error
     app = create_app(
-        open_memory(args.db, budget=args.budget, program="llmslim serve"),
+        open_memory(args.db, budget=args.budget, program="llmslim serve", model=args.model),
         api_keys=keys,
         allowed_hosts=allowed_hosts_from(args.allowed_host),
         chat=chat,

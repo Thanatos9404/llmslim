@@ -88,7 +88,7 @@ and the attributes declared on the class (such as dataclass fields).
 | `llmslim.memory.compat` | `Mem0Memory`, the Mem0-compatible facade |
 | `llmslim.planning` | The adaptive context planner and its data model |
 | `llmslim.context` | Context sources and stores |
-| `llmslim.tokens` | Token counting |
+| `llmslim.tokens` | Token counting: `count_tokens`, `count_tokens_batch`, `token_counter_for`, `use_token_counter`, `TokenCounter`, `get_active_token_counter_name` |
 | `llmslim.tools` | Tool-schema contracts: canonical JSON, fingerprints, provider adapters, inspection |
 | `llmslim.mcp` | MCP catalog ingestion and contract-safe catalog planning |
 | `llmslim.mcp_server` | `build_server`, `fit_text` and the `llmslim mcp` entry point |
@@ -97,6 +97,17 @@ and the attributes declared on the class (such as dataclass fields).
 `llmslim` also exports three helpers for integrators that build their own context or caching on top of the planner:
 `render_context_item` renders an item in its provenance boundary exactly as the planner does, `rendered_token_count`
 counts the tokens of that rendering, and `compile_cache_plan` builds the cache plan for a prepared request.
+
+**Token counting.** What is stable is the interface: `count_tokens(text, model=...)`, the `token_counter` argument
+(a model name or a function from text to a number of tokens) wherever it appears, `use_token_counter`, and that a
+model name LLMSlim cannot place counts the default way and never raises. The numbers are output content, like the
+text a search returns:
+- which counter a model name gets may change in a minor release, when a provider ships a model on a new encoding
+  or LLMSlim learns to count a family it counted the default way;
+- the Claude count is an estimate, and a minor release may change it when it is measured again. It is made to
+  count high rather than low, and it stays at or above UTF-8 bytes / 2.1;
+- the names `get_active_token_counter_name()` and `CompressionResult.token_counter_used` report (`"tiktoken"`,
+  `"heuristic"`, `"claude-estimate"`, `"tiktoken:o200k_base"`, `"custom"`) may gain values.
 
 ### Integrations
 
@@ -200,6 +211,7 @@ older release refuses a store with a newer schema rather than misreading it.
 | `LLMSLIM_MEMORY_DB` | `llmslim serve`, `llmslim mcp`, `llmslim import` | Stable |
 | `LLMSLIM_USER_ID`, `LLMSLIM_AGENT_ID` | `llmslim mcp`, `llmslim import` | Stable |
 | `LLMSLIM_RERANK_MODEL` | the cross-encoder reranker | Stable |
+| `LLMSLIM_QUIET_TOKENIZER` | token counting: `1` (or `true`, `yes`, `on`) turns off the one-time warning that tiktoken is unavailable | Stable |
 | `LLMSLIM_PROXY_DB`, `LLMSLIM_PROXY_UPSTREAM` | `llmslim proxy`, `llmslim wrap` | Experimental |
 | `LLMSLIM_UPSTREAM_URL`, `LLMSLIM_UPSTREAM_API_KEY` | the chat endpoint of `llmslim serve` | Experimental |
 | `LLMSLIM_<PREFIX>_REQUESTS_PER_MINUTE`, `_MAX_REQUESTS`, `_MAX_UNITS` | usage guards of the vendor integrations, with `<PREFIX>` one of `SARVAM_CHAT`, `SARVAM_TEXT`, `SARVAM_DOCUMENT`, `EXA` and `NEO4J` | Stable |

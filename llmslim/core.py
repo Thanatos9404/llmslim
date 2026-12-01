@@ -20,7 +20,13 @@ from .chunking import Chunk, semantic_chunk
 from .embeddings import EmbeddingBackend, TfidfEmbeddingBackend, get_backend
 from .ranking import score_chunk_sentences
 from .tokenization import split_paragraphs, split_sentences
-from .tokens import count_tokens, get_active_token_counter_name
+from .tokens import (
+    TokenCounter,
+    _check_counter,
+    _with_own_token_counter,
+    count_tokens,
+    get_active_token_counter_name,
+)
 
 # Below this many tokens, compression overhead isn't worth it and the
 # original text is returned unchanged.
@@ -162,7 +168,8 @@ class CompressionResult:
 
     # --- Phase 1 (v0.3.1): token counter transparency ---
     # Which token counter produced the counts on this result:
-    # "tiktoken" (exact) or "heuristic" (~4 chars/token fallback).
+    # "tiktoken" (cl100k_base) or "heuristic" (~4 chars/token fallback) by default;
+    # with a ``token_counter``, "claude-estimate", "tiktoken:o200k_base" or "custom".
     token_counter_used: str = "tiktoken"
 
     # --- v0.8: which selection produced the text ---
@@ -314,6 +321,12 @@ class ContextCompressor:
             (default; BM25 with feedback, no model), ``"semantic"`` (adds a
             small cross-encoder reranker on CPU; needs the ``semantic``
             extra), or a callable ``scorer(query, texts) -> scores``.
+        token_counter: How tokens are counted: a model name such as
+            ``"claude-sonnet-4-5"`` or ``"gpt-4o"`` (see
+            :func:`llmslim.tokens.token_counter_for`), or a function from
+            text to a number of tokens. ``None`` (the default) counts with
+            tiktoken's ``cl100k_base``, which is not Claude's tokenizer.
+            May be overridden per call in :meth:`compress`.
 
     .. versionchanged:: 0.8.0
        Query-focused selection and line-preserving compression are the default
@@ -333,9 +346,11 @@ class ContextCompressor:
         context_role: Union[ContextRole, str] = ContextRole.GENERAL,
         selection: str = "auto",
         relevance: Any = "lexical",
+        token_counter: Union[TokenCounter, str, None] = None,
     ):
         if selection not in ("auto", "focus", "proportional"):
             raise ValueError("selection must be 'auto', 'focus' or 'proportional'")
+        _check_counter(token_counter)
         from .rerank import resolve_relevance
 
         self.scorer = resolve_relevance(relevance)
@@ -351,7 +366,9 @@ class ContextCompressor:
         self.detect_content = detect_content
         self.context_role = context_role
         self.selection = selection
+        self.token_counter = token_counter
 
+    @_with_own_token_counter
     def compress(
         self,
         text: str,
@@ -363,6 +380,8 @@ class ContextCompressor:
         constraints: Optional[List[str]] = None,
         template_name: Optional[str] = None,
         context_role: Optional[Union[ContextRole, str]] = None,
+        *,
+        token_counter: Union[TokenCounter, str, None] = None,
     ) -> CompressionResult:
         """Compress ``text``, retaining approximately ``target_ratio`` of its tokens.
 
@@ -384,6 +403,9 @@ class ContextCompressor:
                 instance ``context_role`` (or ``mode``) is used.  Untrusted
                 roles (``rag``/``tool``/``assistant``) are priority-capped
                 so injected imperatives cannot hijack the force-kept tier.
+            token_counter: Optional token counter for this call (a model
+                name or a function from text to a number of tokens).  When
+                ``None`` the instance ``token_counter`` is used.
 
         Returns:
             A :class:`CompressionResult`.
@@ -958,6 +980,8 @@ def compress(
     required_keywords: Optional[List[str]] = None,
     constraints: Optional[List[str]] = None,
     template_name: Optional[str] = None,
+    *,
+    token_counter: Union[TokenCounter, str, None] = None,
     **kwargs,
 ) -> CompressionResult:
     """Compress ``text``, retaining approximately ``target_ratio`` of its tokens.
@@ -988,6 +1012,13 @@ def compress(
             in the rewritten prompt.
         constraints: Optional list of prompt constraints passed to rewrite prompt.
         template_name: Optional template name override.
+        token_counter: How tokens are counted, so that ``target_ratio`` and
+            the token numbers on the result are in the tokens of the model
+            you send the text to: a model name such as
+            ``"claude-sonnet-4-5"`` or ``"gpt-4o"`` (see
+            :func:`llmslim.tokens.token_counter_for`), or a function from
+            text to a number of tokens. ``None`` (the default) counts with
+            tiktoken's ``cl100k_base``, which is not Claude's tokenizer.
         **kwargs: Passed to :class:`ContextCompressor` if provided (e.g.
             ``max_chunk_tokens``, ``similarity_threshold``,
             ``preserve_patterns``). If no kwargs are given, a shared
@@ -1021,4 +1052,5 @@ def compress(
         required_keywords=required_keywords,
         constraints=constraints,
         template_name=template_name,
+        token_counter=token_counter,
     )

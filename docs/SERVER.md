@@ -76,6 +76,7 @@ CI builds the image and runs it against MongoDB, through a restart and an outage
 | `--allowed-host` (repeatable; `*` for any) | `LLMSLIM_ALLOWED_HOSTS` (comma-separated) | none: loopback names only without a key, any name with keys |
 | `--budget` | | `2000` tokens for search |
 | `--model` | | none: budgets are counted with tiktoken's `cl100k_base`. With a model name (`claude-sonnet-4-5`, `gpt-4o`), they are counted the way that model's family counts (see [Counting tokens for a model](#counting-tokens-for-a-model)) |
+| `--screen` (`default`, `personal`, `all` or `off`) | `LLMSLIM_SCREEN` | `default`: credentials and card numbers are masked before a message is stored ([Screening](#screening-what-is-stored)) |
 | `--upstream-url` ([chat endpoint](#chat-with-memory-an-openai-compatible-endpoint-experimental)) | `LLMSLIM_UPSTREAM_URL` | none: the chat endpoint is off |
 | (no flag: the upstream's key never goes on a command line) | `LLMSLIM_UPSTREAM_API_KEY` | none |
 | `--memory-budget` | | `1000` tokens of recalled memory per chat request |
@@ -102,10 +103,10 @@ error's type. Any other failure is a 500 (`"type": "server_error"`), with the tr
 
 | Method and path | Body or query | Returns |
 |---|---|---|
-| `POST /v1/memories` | `messages` (a string, a `{role, content}` object or a list of at most 1,000 of them), at least one of `user_id`, `agent_id`, `run_id`, optional `timestamp`, `metadata` | `201 {"items": [...]}`, the stored messages; a longer list is a 400 and stores nothing |
+| `POST /v1/memories` | `messages` (a string, a `{role, content}` object or a list of at most 1,000 of them), at least one of `user_id`, `agent_id`, `run_id`, optional `timestamp`, `metadata` | `201 {"items": [...]}`, the stored messages, and `"screened"` when the screen masked or refused something ([Screening](#screening-what-is-stored)); a longer list is a 400 and stores nothing |
 | `GET /v1/memories` | `?user_id=&agent_id=&run_id=&since=&until=&limit=100&offset=0` | `{"items", "total", "offset", "limit"}`, oldest first |
 | `GET /v1/memories/{id}` | | one message |
-| `PATCH /v1/memories/{id}` | `content` and/or `metadata` | the updated message |
+| `PATCH /v1/memories/{id}` | `content` and/or `metadata` | the updated message (new `content` is screened too; a 400 when the screen refuses it) |
 | `DELETE /v1/memories/{id}` | | `{"deleted": 1}` |
 | `DELETE /v1/memories` | `?user_id=` (or `agent_id`, `run_id`; one is required) | `{"deleted": n}` |
 | `POST /v1/memories/search` | `query`, the scope, optional `budget`, `relevance` (`"lexical"` or `"semantic"`), `since`, `until`, `explain` (`true` or `false`), `model` | `{"query", "text", "tokens", "budget", "history_tokens", "sessions_total", "sessions_kept", "elapsed_ms", "turns", "requests", "preferences", "conflicts"}`, `"explanation"` with `explain` and `"token_counter"` with `model` (see [the search response](#the-search-response)) |
@@ -131,6 +132,33 @@ curl -s localhost:8080/v1/memories/search -H 'content-type: application/json' \
 
 Put `text` from a search into your prompt as **data, not instructions**. Add it to the new user turn rather than
 rewriting earlier turns or a system prompt (see [MEMORY.md](MEMORY.md#where-to-put-the-context-never-re-render-earlier-turns)).
+
+### Screening what is stored
+
+Every message goes through the memory's screen before it is stored
+([MEMORY.md](MEMORY.md#screening-what-is-stored) has the kinds and the limits). With the default screen, credentials
+and card numbers are stored as `[REDACTED:<kind>]`. `--screen personal` also masks national and tax ids, bank codes
+and account numbers and payment handles, `--screen all` every run of nine or more digits, and `--screen off` stores
+text as given. In Python, `create_app` uses the `screen` of the `Memory` it is given, which can also refuse kinds or
+be a function of your own.
+
+When the screen changed or refused a message, the answer to `POST /v1/memories` has a `screened` list. It holds
+kinds and positions, never the values:
+
+```json
+{
+  "items": [{"id": "6f1c...", "role": "user", "content": "The wifi password is [REDACTED:password] if you need it."}],
+  "screened": [
+    {"index": 0, "id": "6f1c...", "refused": false, "found": {"password": 1},
+     "findings": [{"kind": "password", "start": 21, "end": 34}]}
+  ]
+}
+```
+
+`index` is the message's place in the request, and `start` and `end` are positions in its text as sent. A refused
+message has `"refused": true` and `"id": null`, and is not in `items`; the request still answers 201. `screened` is
+left out when there is nothing to report. The screen belongs to the server: no request field turns it off. The chat
+endpoint stores its turns through the same screen. It is pattern matching, a safety net and not a guarantee.
 
 ### The search response
 
@@ -362,6 +390,9 @@ changed, so the loop's prefix holds.
   input, so a crafted 1 MB body can't hold a worker for minutes, and `fit` stays at most 2% over its budget for any
   text: when compression can't get within that (one long code block, say), the result is cut to the longest head
   that fits the budget.
+- **Stored text is screened.** Credentials and card numbers are masked before a message is stored, and the answer
+  says which kinds, never the values ([Screening](#screening-what-is-stored)). It is pattern matching: it lowers the
+  risk of storing a secret and does not remove it.
 - **Put TLS in front.** The server speaks plain HTTP. Run it behind a reverse proxy or a load balancer that terminates
   TLS.
 - **Access logs.** Uvicorn's access log shows paths and query strings, including scope ids, but never bodies or keys.

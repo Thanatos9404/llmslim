@@ -84,7 +84,7 @@ and the attributes declared on the class (such as dataclass fields).
 | Module | What it holds |
 |---|---|
 | `llmslim` | Compression, fitting text and tool output to a token budget, context planning, the agent context runtime, cache planning, token counting and the rewrite engine |
-| `llmslim.memory` | `Memory`, its stores and result types |
+| `llmslim.memory` | `Memory`, its stores and result types, and the screen (`Screen`, `ScreenResult`, `Screened`, `Finding`, `AddedTurns`) |
 | `llmslim.memory.compat` | `Mem0Memory`, the Mem0-compatible facade |
 | `llmslim.planning` | The adaptive context planner and its data model |
 | `llmslim.context` | Context sources and stores |
@@ -219,6 +219,13 @@ server instructions are prompts for models: they may change in any minor release
 1.x release. If a release changes the schema, it upgrades the store when it opens it, and the CHANGELOG says so. An
 older release refuses a store with a newer schema rather than misreading it.
 
+**The screen.** The names of the kinds (`password`, `card`, `in-pan` and the others in
+[MEMORY.md](MEMORY.md#screening-what-is-stored)), the sets `Screen.DEFAULT`, `Screen.PERSONAL` and `Screen.ALL` as
+names, the `[REDACTED:<kind>]` mark and the fields of `Finding`, `Screened` and the `screened` list of
+`POST /v1/memories` are stable. Which text a kind recognises is output content: a minor release may teach a kind a
+new shape, stop it matching something that was not a secret, or add a kind to a set, and the CHANGELOG says so. A
+kind is not renamed or removed in a 1.x release.
+
 **Environment variables.**
 
 | Variable | Read by | Status |
@@ -227,6 +234,7 @@ older release refuses a store with a newer schema rather than misreading it.
 | `LLMSLIM_MCP_HOST`, `LLMSLIM_MCP_PORT`, `LLMSLIM_MCP_API_KEYS` | `llmslim mcp --transport http` | Experimental |
 | `LLMSLIM_MEMORY_DB` | `llmslim serve`, `llmslim mcp`, `llmslim import` | Stable |
 | `LLMSLIM_USER_ID`, `LLMSLIM_AGENT_ID` | `llmslim mcp`, `llmslim import` | Stable |
+| `LLMSLIM_SCREEN` | `llmslim serve`, `llmslim mcp`, `llmslim import` | Stable |
 | `LLMSLIM_RERANK_MODEL` | the cross-encoder reranker | Stable |
 | `LLMSLIM_QUIET_TOKENIZER` | token counting: `1` (or `true`, `yes`, `on`) turns off the one-time warning that tiktoken is unavailable | Stable |
 | `LLMSLIM_PROXY_DB`, `LLMSLIM_PROXY_UPSTREAM` | `llmslim proxy`, `llmslim wrap` | Experimental |

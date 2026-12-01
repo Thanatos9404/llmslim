@@ -84,6 +84,14 @@
         "--no-redact": {
           "flag": true
         },
+        "--screen": {
+          "choices": [
+            "all",
+            "default",
+            "off",
+            "personal"
+          ]
+        },
         "--since": {},
         "--strict": {
           "flag": true
@@ -126,6 +134,14 @@
         },
         "--port": {
           "status": "experimental"
+        },
+        "--screen": {
+          "choices": [
+            "all",
+            "default",
+            "off",
+            "personal"
+          ]
         },
         "--transport": {
           "choices": [
@@ -216,6 +232,14 @@
           "flag": true
         },
         "--port": {},
+        "--screen": {
+          "choices": [
+            "all",
+            "default",
+            "off",
+            "personal"
+          ]
+        },
         "--store-only": {
           "flag": true,
           "status": "experimental"
@@ -303,6 +327,7 @@
     "LLMSLIM_PROXY_UPSTREAM",
     "LLMSLIM_QUIET_TOKENIZER",
     "LLMSLIM_RERANK_MODEL",
+    "LLMSLIM_SCREEN",
     "LLMSLIM_UPSTREAM_API_KEY",
     "LLMSLIM_UPSTREAM_URL",
     "LLMSLIM_USER_ID"
@@ -3271,6 +3296,19 @@
     },
     "llmslim.memory": {
       "names": {
+        "AddedTurns": {
+          "bases": [
+            "list",
+            "Generic"
+          ],
+          "kind": "class",
+          "members": {
+            "refused": "property",
+            "screened": "attribute: Tuple[Screened, ...]"
+          },
+          "signature": "(items: Iterable[MemoryItem] = (), screened: Iterable[Screened] = ()) -> None",
+          "status": "stable"
+        },
         "ExplainedCandidate": {
           "bases": [
             "object"
@@ -3332,6 +3370,20 @@
             "tokens": "attribute: int"
           },
           "signature": "(id: str, role: str, created_at: datetime, session: Optional[int], pool: Optional[str], status: str, reason: Optional[str], tokens: int, share: float, candidates: Tuple[ExplainedCandidate, ...] = ()) -> None",
+          "status": "stable"
+        },
+        "Finding": {
+          "bases": [
+            "object"
+          ],
+          "kind": "class",
+          "members": {
+            "end": "attribute: int",
+            "kind": "attribute: str",
+            "start": "attribute: int",
+            "to_dict": "method () -> Dict[str, Any]"
+          },
+          "signature": "(kind: str, start: int, end: int) -> None",
           "status": "stable"
         },
         "HistoryImportError": {
@@ -3426,15 +3478,15 @@
           ],
           "kind": "class",
           "members": {
-            "add": "method (messages: Union[Message, Sequence[Message]], *, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, timestamp: Any = None, metadata: Optional[Mapping[str, Any]] = None) -> List[MemoryItem]",
+            "add": "method (messages: Union[Message, Sequence[Message]], *, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, timestamp: Any = None, metadata: Optional[Mapping[str, Any]] = None, screen: Optional[ScreenOption] = None) -> AddedTurns",
             "delete": "method (memory_id: str) -> bool",
             "delete_all": "method (*, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None) -> int",
             "get": "method (memory_id: str) -> Optional[MemoryItem]",
             "get_all": "method (*, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, since: Any = None, until: Any = None) -> List[MemoryItem]",
             "search": "method (query: str, *, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, budget: Optional[int] = None, relevance: Any = None, since: Any = None, until: Any = None, standing_requests: Optional[bool] = None, coverage: Optional[str] = None, preferences: Optional[bool] = None, conflicts: Optional[bool] = None, explain: bool = False, token_counter: Union[TokenCounter, str, None] = None) -> MemoryContext",
-            "update": "method (memory_id: str, content: Optional[str] = None, *, metadata: Optional[Mapping[str, Any]] = None) -> Optional[MemoryItem]"
+            "update": "method (memory_id: str, content: Optional[str] = None, *, metadata: Optional[Mapping[str, Any]] = None, screen: Optional[ScreenOption] = None) -> Optional[MemoryItem]"
           },
-          "signature": "(store: Union[MemoryStore, str, Path, None] = None, *, budget: int = 2000, relevance: Any = 'lexical', tz: tzinfo = <timezone>, stamp_format: str = '%Y-%m-%d (%a) %H:%M', date_format: Optional[str] = None, clock: Callable[[], datetime] = _utcnow, standing_requests: bool = True, coverage: str = 'auto', preferences: bool = True, conflicts: bool = True, token_counter: Union[TokenCounter, str, None] = None) -> None",
+          "signature": "(store: Union[MemoryStore, str, Path, None] = None, *, budget: int = 2000, relevance: Any = 'lexical', tz: tzinfo = <timezone>, stamp_format: str = '%Y-%m-%d (%a) %H:%M', date_format: Optional[str] = None, clock: Callable[[], datetime] = _utcnow, standing_requests: bool = True, coverage: str = 'auto', preferences: bool = True, conflicts: bool = True, screen: ScreenOption = True, token_counter: Union[TokenCounter, str, None] = None) -> None",
           "status": "stable"
         },
         "MemoryContext": {
@@ -3577,6 +3629,52 @@
           "signature": "(user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None) -> None",
           "status": "stable"
         },
+        "Screen": {
+          "bases": [
+            "object"
+          ],
+          "kind": "class",
+          "members": {
+            "ALL": "attribute: ClassVar[FrozenSet[str]]",
+            "DEFAULT": "attribute: ClassVar[FrozenSet[str]]",
+            "PERSONAL": "attribute: ClassVar[FrozenSet[str]]",
+            "mask": "attribute: AbstractSet[str]",
+            "refuse": "attribute: AbstractSet[str]"
+          },
+          "signature": "(mask: AbstractSet[str] = frozenset({'anthropic-key', 'aws-access-key', 'aws-secret-key', 'basic-auth', 'bearer-token', 'card', 'github-token', 'google-api-key', 'jwt', 'openai-key', 'otp', 'password', 'pin', 'private-key', 'secret', 'slack-token', 'stripe-key', 'url-password'}), refuse: AbstractSet[str] = frozenset()) -> None",
+          "status": "stable"
+        },
+        "ScreenResult": {
+          "bases": [
+            "object"
+          ],
+          "kind": "class",
+          "members": {
+            "findings": "attribute: Tuple[Finding, ...]",
+            "found": "property",
+            "refused": "property",
+            "text": "attribute: Optional[str]",
+            "to_dict": "method () -> Dict[str, Any]"
+          },
+          "signature": "(text: Optional[str], findings: Tuple[Finding, ...] = ()) -> None",
+          "status": "stable"
+        },
+        "Screened": {
+          "bases": [
+            "object"
+          ],
+          "kind": "class",
+          "members": {
+            "findings": "attribute: Tuple[Finding, ...]",
+            "found": "property",
+            "id": "attribute: Optional[str]",
+            "index": "attribute: int",
+            "refused": "attribute: bool",
+            "to_dict": "method () -> Dict[str, Any]"
+          },
+          "signature": "(index: int, id: Optional[str], refused: bool, findings: Tuple[Finding, ...] = ()) -> None",
+          "status": "stable"
+        },
         "SearchExplanation": {
           "bases": [
             "object"
@@ -3603,7 +3701,7 @@
         },
         "import_history": {
           "kind": "function",
-          "signature": "(source: Union[str, os.PathLike[str]], memory: Union[Memory, MemoryStore, str, os.PathLike[str], None], *, format: str = 'auto', user_id: Optional[str] = None, agent_id: Optional[str] = None, since: Any = None, until: Any = None, limit: Optional[int] = None, include_tool_output: bool = False, dry_run: bool = False, strict: bool = False, redact: bool = True, limits: Optional[ImportLimits] = None, on_session: Optional[Callable[[ImportedSession], None]] = None) -> ImportReport",
+          "signature": "(source: Union[str, os.PathLike[str]], memory: Union[Memory, MemoryStore, str, os.PathLike[str], None], *, format: str = 'auto', user_id: Optional[str] = None, agent_id: Optional[str] = None, since: Any = None, until: Any = None, limit: Optional[int] = None, include_tool_output: bool = False, dry_run: bool = False, strict: bool = False, redact: ScreenOption = True, limits: Optional[ImportLimits] = None, on_session: Optional[Callable[[ImportedSession], None]] = None) -> ImportReport",
           "status": "stable"
         }
       },

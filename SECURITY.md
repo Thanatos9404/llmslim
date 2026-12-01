@@ -42,6 +42,21 @@ content by default. Integration constructors and live benchmarks require
 explicit configuration; credentials are redacted from repr and sanitized
 errors. See `docs/planning/SECURITY.md` for the v0.6 threat model.
 
+## What memory stores
+
+`llmslim.memory` keeps what it is given, word for word, in the store you point it at (a SQLite file, Postgres or
+MongoDB), and reads it back into prompts. Before a turn is stored, its text goes through a screen: by default
+credentials (API keys, tokens, private keys, passwords and PINs after their label, one-time codes) and card numbers
+that pass the Luhn check are replaced with `[REDACTED:<kind>]`. Personal identifiers (national and tax ids, bank
+codes and account numbers, payment handles) are masked or refused when asked for, and a function of your own can
+decide anything else. The same screen runs in `Memory.add`, `Memory.update`, `llmslim serve`, `llmslim mcp` and
+`llmslim import`, and the caller is told what was masked or refused by kind and position, never by value.
+
+The screen is pattern matching and is a safety net, not a guarantee. It does not know a secret in a shape it was not
+written for, or one that reads like ordinary words, and it does not screen metadata or turns stored before it
+existed. Treat a memory store as holding whatever your users said: restrict who can read it, and encrypt it at rest
+where your database allows. `docs/MEMORY.md` (Screening what is stored) lists every kind and every limit.
+
 ## Local servers: `llmslim serve`, `llmslim mcp` and `llmslim proxy`
 
 - **Binding.** `llmslim serve`, `llmslim mcp --transport http` and `llmslim proxy` bind 127.0.0.1 by default.
@@ -76,7 +91,7 @@ errors. See `docs/planning/SECURITY.md` for the v0.6 threat model.
   `LLMSLIM_UPSTREAM_API_KEY`. That key never appears in answers, errors or logs, and an upstream answer that echoes it
   is not passed on. An upstream URL with a user name or password is refused at start, without being echoed.
 - **Algorithmic cost.** Content detection, sentence splitting, code-span handling, the YAML comment stripper and
-  `llmslim import`'s credential pass take linear time on any input; `tests/test_security_dos.py` times each against
+  the screen in front of memory (`Memory.add`, `llmslim import`) take linear time on any input; `tests/test_security_dos.py` times each against
   inputs that used to take quadratic time.
   `fit` (`/v1/context/fit`, MCP `fit_context`) stays within about 2% of its budget for any text: it accepts a
   compressed result up to `budget * 1.02` tokens, and when compression can't get within that, it cuts the result to

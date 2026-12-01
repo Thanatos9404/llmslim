@@ -240,6 +240,7 @@ IMPORT_FORMATS = ("auto", *FORMATS)
 def build_import_parser() -> argparse.ArgumentParser:
     """Build the ``llmslim import`` parser: chat history from other tools into LLMSlim memory."""
     from .mcp_server import DEFAULT_DB
+    from .server import add_screen_argument
 
     parser = argparse.ArgumentParser(
         prog="llmslim import",
@@ -247,7 +248,7 @@ def build_import_parser() -> argparse.ArgumentParser:
             "Import chat history into LLMSlim memory, verbatim and with no model call: Claude Code transcripts, "
             "ChatGPT and Claude.ai data exports, Mem0 exports or generic JSONL. Importing again adds only what "
             "is new. Thinking is never imported, tool output only with --include-tool-output, and obvious "
-            "credentials are redacted first. See docs/IMPORT.md."
+            "credentials and card numbers are redacted first (--screen). See docs/IMPORT.md."
         ),
     )
     parser.add_argument(
@@ -306,10 +307,12 @@ def build_import_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Stop at the first malformed or oversized record instead of skipping and counting it.",
     )
+    add_screen_argument(parser)
     parser.add_argument(
         "--no-redact",
         action="store_true",
-        help="Store text as it is, without replacing API keys, tokens and private keys.",
+        help="Store text as it is, without replacing API keys, tokens, passwords and card numbers. The same as "
+        "--screen off.",
     )
     parser.add_argument("--json", action="store_true", help="Print the report as JSON on stdout.")
     return parser
@@ -337,7 +340,7 @@ def _import_summary(report: Any, target: str) -> str:
     if report.redactions:
         total = sum(report.redactions.values())
         kinds = ", ".join(f"{kind} {n}" for kind, n in report.redactions.items())
-        lines.append(f"  redacted:    {total} credential{'s' if total != 1 else ''} ({kinds})")
+        lines.append(f"  redacted:    {total} value{'s' if total != 1 else ''} ({kinds})")
     if report.limited:
         lines.append("  stopped at --limit; run it again to import the rest")
     for error in report.errors:
@@ -362,6 +365,7 @@ def _run_import_command(argv: Sequence[str]) -> int:
     from .memory._import_sources import default_claude_dir
     from .memory.mongo import is_mongodb_url
     from .memory.postgres import is_postgres_url
+    from .server import screen_from
 
     parser = build_import_parser()
     args = parser.parse_args(argv)
@@ -369,6 +373,14 @@ def _run_import_command(argv: Sequence[str]) -> int:
         if args.format != "claude-code":
             parser.error(f"name the file or folder to import for {args.format}")
         args.path = str(default_claude_dir())
+    if args.no_redact and args.screen not in (None, "off"):
+        parser.error(
+            f"--no-redact stores text as it is; it can't be combined with --screen {args.screen}"
+        )
+    try:
+        screen = False if args.no_redact else screen_from(args.screen)
+    except ValueError as exc:
+        parser.error(str(exc))
     if is_postgres_url(args.db) or is_mongodb_url(args.db):
         target = args.db
         # The URL may hold a password, so it is never printed.
@@ -398,7 +410,7 @@ def _run_import_command(argv: Sequence[str]) -> int:
             include_tool_output=args.include_tool_output,
             dry_run=args.dry_run,
             strict=args.strict,
-            redact=not args.no_redact,
+            redact=screen,
             on_session=None if args.json else progress,
         )
     except (ValueError, TypeError) as exc:

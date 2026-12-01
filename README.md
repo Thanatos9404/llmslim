@@ -784,7 +784,9 @@ The memory server runs with `uvx`, so it needs [uv](https://docs.astral.sh/uv/).
 ## Memory for agents, with no LLM in the loop
 
 `llmslim.memory` stores every turn verbatim and selects, at read time, the turns that answer a question within a
-token budget. There is no extraction model on the way in and no model call on the way out.
+token budget. There is no extraction model on the way in and no model call on the way out. Credentials and card
+numbers are masked before a turn is stored (a pattern screen, a safety net and not a guarantee; see
+[Screening what is stored](docs/MEMORY.md#screening-what-is-stored)).
 
 ```python
 from llmslim.memory import Memory

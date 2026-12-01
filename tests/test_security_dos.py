@@ -183,3 +183,75 @@ def test_import_redaction_is_linear_in_a_long_run_of_key_characters(unit):
     # key characters again from every word boundary inside it: tens of seconds for one 100,000-character turn.
     text = unit * (100_000 // len(unit))
     assert _seconds(redact, text) < BOUND
+
+
+# The screen in front of Memory.add runs these patterns on every turn stored, so each must stay linear on text built
+# to make a pattern retry: a label and a long run of what may follow it, a long row of digit groups, an unclosed
+# quote or placeholder. A pattern that backtracks quadratically takes minutes at this size.
+_SCREEN_UNITS = [
+    " ",
+    "	",
+    "a ",
+    "x-",
+    "A",
+    "1",
+    "@",
+    "a@",
+    "= ",
+    ": ",
+    "is ",
+    "to ",
+    "for ",
+    "'",
+    '"',
+    "`",
+    "{",
+    "${",
+    "<",
+    "1234 ",
+    "1234-",
+    "123 456 ",
+    "12 ",
+    "9",
+    "AB12",
+    "AB12 ",
+    "ABCD0",
+    "22AAAAA0000A1Z",
+    "password ",
+    "password for a ",
+    "password is now ",
+    "password: {{",
+    "password: '",
+    "PASSWORD=word ",
+    "code for a ",
+    "otp for ",
+    "one time ",
+    "pin is ",
+    "account number ",
+    "a/c no ",
+    "swift code ",
+    "bic/",
+    "aadhaar ",
+    "4111 1111 1111 1111 ",
+    "-----BEGIN PRIVATE KEY-----",
+]
+
+
+@pytest.mark.parametrize("unit", _SCREEN_UNITS)
+def test_every_screen_pattern_is_linear_on_text_built_to_make_it_retry(unit):
+    from llmslim.memory._redact import KINDS, scan
+
+    every_kind = frozenset(KINDS)
+    for before, after in (("", ""), ("password for", " is"), ("the code", "1"), ("account", "x")):
+        text = before + unit * (100_000 // len(unit)) + after
+        assert _seconds(scan, text, every_kind) < BOUND, (unit, before, after)
+
+
+def test_the_default_screen_is_linear_through_memory_add():
+    from llmslim.memory import Memory
+
+    memory = Memory()
+    for unit in ("password for a ", "1234 ", "code is ", "a."):
+        started = time.perf_counter()
+        memory.add(unit * (100_000 // len(unit)), user_id="u")
+        assert time.perf_counter() - started < BOUND, unit

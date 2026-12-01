@@ -116,9 +116,11 @@ read is bounded:
 - **A folder of transcripts.** A transcript that can't be read is listed under `errors` and the others are still
   imported; the command then exits with 1.
 
-## Credentials are redacted first
+## Sensitive values are masked first
 
-Before anything is stored, a best-effort pass replaces obvious credentials with `[REDACTED:<kind>]`:
+Before anything is stored, every turn and conversation title goes through the same screen as `Memory.add`
+([Screening what is stored](MEMORY.md#screening-what-is-stored)). By default it replaces credentials and card numbers
+with `[REDACTED:<kind>]`:
 
 - API keys: OpenAI and Anthropic (`sk-...`), Stripe secret keys, Google API keys, GitHub and Slack tokens;
 - AWS access key ids, and AWS secret keys next to their name;
@@ -126,12 +128,25 @@ Before anything is stored, a best-effort pass replaces obvious credentials with 
 - `Bearer` tokens, `Authorization: Basic` credentials and JWTs;
 - passwords in URLs (`postgresql://user:password@host`);
 - assignments such as `api_key = "..."`, `password: ...` or `token=...` whose value looks like a key (letters and
-  digits, at least 12 characters).
+  digits, at least 12 characters);
+- a password after its label (`password: x`, "the wifi password is x"), a PIN ("ATM PIN is 4821") and a one-time
+  code ("OTP 482913", "your verification code is 482913");
+- card numbers that pass the Luhn checksum and start like a card.
 
-It runs on turn text and conversation titles, in time linear in their length, and the summary counts what it
-replaced. **It is best-effort:** it knows these shapes only, and it can't recognise a secret that looks like
-ordinary text. It lowers the risk of storing a credential from an old conversation; it does not remove it. Keep tool
-output off unless you need it, and `--no-redact` (`redact=False`) turns the pass off.
+`--screen personal` (`redact=Screen(mask=Screen.DEFAULT | Screen.PERSONAL)` in Python) also masks national and tax
+ids (US SSN, Aadhaar, PAN, GSTIN), IBANs, IFSC and SWIFT/BIC codes, UPI handles and labelled bank account numbers.
+`--screen all` adds every run of nine or more digits. In Python, `redact` takes what `Memory(screen=...)` takes: a
+`Screen` that refuses some kinds (the turn is skipped and counted under `screened`), or a function of your own.
+It is this option that applies during an import, not the `screen` of a `Memory` you pass in.
+
+It runs in time linear in the text, and the summary counts what it found, by kind. **It is a safety net, not a
+guarantee:** it knows these shapes only, and it can't recognise a secret that looks like ordinary text. It lowers the
+risk of storing a secret from an old conversation; it does not remove it. Keep tool output off unless you need it.
+`--screen off` or `--no-redact` (`redact=False`) turns the screen off.
+
+A turn that has no id of its own in the source (generic JSONL) gets its id from its text as stored, so that the id
+is not a fingerprint of a masked value. Importing the same file again with a different `--screen` can therefore
+store such a turn a second time, when the two screens mask it differently.
 
 ## Options
 
@@ -146,11 +161,12 @@ output off unless you need it, and `--no-redact` (`redact=False`) turns the pass
 | `--limit N` | Stop after N new turns. |
 | `--include-tool-output` | Also import tool calls and results, as `tool` turns. |
 | `--strict` | Stop at the first malformed or oversized record instead of skipping it. |
-| `--no-redact` | Store text without the credential pass. |
+| `--screen default\|personal\|all\|off` | What is masked before a turn is stored (default `default`, or `LLMSLIM_SCREEN`); see [above](#sensitive-values-are-masked-first). |
+| `--no-redact` | Store text as it is. The same as `--screen off`. |
 | `--json` | Print the report as JSON on stdout (progress lines are not printed). |
 
 **Output.** One progress line per session on stderr, then a summary on stdout: files and sessions read, turns
-imported, already there and skipped (by reason), malformed records, credentials redacted, and any errors.
+imported, already there and skipped (by reason), malformed records, values redacted (by kind), and any errors.
 
 **Exit codes.** `0` when every file was read (records skipped or malformed along the way are counted, not errors);
 `1` when the import failed or a file in it could not be read (a missing path, an unknown format, a size limit, an

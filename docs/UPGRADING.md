@@ -39,6 +39,8 @@ These commands work once 1.0.0rc1 is on PyPI. Until then, the main branch is wha
 | handles errors from `llmslim serve` | a database outage is a 503, other failures a JSON 500 | [Errors from the servers](#errors-from-the-servers) |
 | stores more than 1,000 messages in one `POST /v1/memories` | it answers 400 and stores nothing | [Errors from the servers](#errors-from-the-servers) |
 | calls `fit` on text that compression can't shrink | the result is cut to the budget | [Fit stays within about 2% of its budget](#fit-stays-within-about-2-of-its-budget) |
+| calls `fit` on JSON | JSON with a list comes back as one compact line per item, not as a cut of the JSON text | [Fit reads JSON](#fit-reads-json) |
+| imports from `llmslim._fit`, `llmslim._tool_output` or `llmslim._json_output` | the functions are public in `llmslim` | [Tool-output functions are public](#tool-output-functions-are-public) |
 | catches `psycopg_pool.PoolTimeout` when a `postgresql://` store can't reach its server | psycopg's own error, within 10 seconds | [An unreachable Postgres fails sooner](#an-unreachable-postgres-fails-sooner) |
 
 ## Python 3.10 or newer
@@ -239,6 +241,55 @@ unchanged. Otherwise they compress it towards the budget and accept a result up 
 (`tokens <= budget * 1.02`). When compression can't get within that (one long code block, say, which compression keeps
 whole), the result is cut to the longest head that fits the budget itself. 0.12 returned such text whole, however
 far over the budget it was. If you need a hard ceiling, ask for 2% less: a budget of 1,960 for 2,000 tokens.
+
+## Fit reads JSON
+
+`POST /v1/context/fit`, the MCP tool `fit_context` and `fit_text` now check whether a text that is over its budget is
+JSON (one object or array, on one line or many). When it is, and it holds a list of three or more items (the document
+itself, or a list one or two keys inside it, such as `{"items": [...]}`), the result is no longer a cut of the JSON
+text. It is plain text:
+
+```text
+JSON list at .items: 300 items, one per line; the 1 related to the call are whole, the others show their short fields.
+Around the list: {"kind":"calendar#events","nextPageToken":"CiAKGjB"}
+{"id":"evt_0"}
+...
+{"id":"evt_217","summary":"Dentist appointment with Dr. Mehta","start":"2026-12-22T10:00:00+05:30", ..., "location":"Clinic 4B, Baner Road"}
+...
+```
+
+- **Every item stays** as one compact line with its short fields. The items related to `query` stay whole.
+- **Only when even the compact lines don't fit** are items dropped, from the middle, with a line that says how many
+  and names them.
+- **The budget holds as before:** at most 2% over, for any input.
+
+0.12 compressed such JSON as text, which for JSON on a single line kept its start and lost what came after. If you
+parsed the result of `fit` as JSON: it was not valid JSON before either, once anything was cut.
+
+**Unchanged:** text that is not JSON gives byte for byte what it gave before this change. That includes text that
+only starts like JSON, JSON Lines, JSON cut short, a JSON string or number, and JSON without a list of three or more
+items. Text that fits its budget comes back as it is, JSON or not. `shorten_tool_output` and the proxy still leave
+JSON alone unless `compress_json` is on.
+
+## Tool-output functions are public
+
+`fit_text`, `shorten_tool_output`, `TOOL_HINT`, `shorten_json`, `is_json` and the new `warmup` are exported from
+`llmslim` and stable from 1.0 ([API stability](API_STABILITY.md#stable)). If you imported them from the private
+modules, change the import. The private paths still work and give the same functions, but they are internal and can
+move in any release:
+
+```python
+# before
+from llmslim._fit import fit_text
+from llmslim._tool_output import TOOL_HINT, shorten_tool_output
+from llmslim._json_output import is_json, shorten_json
+
+# 1.0
+from llmslim import TOOL_HINT, fit_text, is_json, shorten_json, shorten_tool_output, warmup
+```
+
+Two edges are now defined. `shorten_json` raises `ValueError` for a budget that is not positive, as `fit_text` does.
+`shorten_tool_output` never raises for a `keep_ratio` or `min_keep` of zero or less: it aims for one token.
 
 ## Output that changes
 

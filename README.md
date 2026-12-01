@@ -612,6 +612,42 @@ result instead and reports why in `rewrite_metadata.failure_reasons`.
 
 ---
 
+### 5. Fit Text and Tool Output for an Agent
+
+The functions the MCP server, `llmslim serve` and the proxy use on long text are public, for an agent runtime that
+calls them itself:
+
+```python
+import llmslim
+from llmslim import TOOL_HINT, fit_text, shorten_tool_output
+
+llmslim.warmup()  # optional, at start-up: pays the first call's one-time costs now
+
+# Any text to a token budget, at most 2% over: a document, a log, JSON.
+context = fit_text(long_text, 2000, query="Why did the nightly backup fail?")
+
+# One tool output, shortened once when it arrives, with a note that tells the model so.
+shortened = shorten_tool_output(tool_output, query="backup status", hint=TOOL_HINT)
+if shortened is not None:  # None: short enough already, or JSON, which is left alone by default
+    tool_output, tokens_before, tokens_after = shortened
+```
+
+- **`fit_text(text, budget, query=None)`** returns text that fits as it is. Logs keep their errors and mark what was
+  left out, and prose keeps the parts that answer the query, in order. JSON with a list (even on a single line) keeps
+  every item of the list as one compact line and the items that match the query whole, so a fact deep inside an API
+  response survives. The MCP tool `fit_context` and `POST /v1/context/fit` return the same text.
+- **`shorten_tool_output(text, query=None, ...)`** leaves output of 1,500 tokens or fewer alone and keeps about 35%
+  of longer output, never aiming below 1,000 tokens. Pass `compress_json=True` to shorten JSON too, which uses
+  `shorten_json(text, budget, query=None)`. `is_json(text)` says whether a text is one JSON object or array.
+- **Without a query, JSON keeps short fields, not meaning.** When the compact lines don't fit the budget, each item
+  is reduced to its identifying fields (`id`, `name`, `title`, `status`, dates and the like), and then items are
+  dropped from the middle, by name. Pass the question or the tool call as `query` to keep the items it is about.
+- **Nothing here calls a model.** The same input and options always give the same text.
+
+The first call in a process is slower than the rest: see [Cold start](#cold-start).
+
+---
+
 ## Coding agents: `llmslim wrap claude`
 
 Claude Code resends the whole conversation on every turn. So long test logs, build output, search results and web

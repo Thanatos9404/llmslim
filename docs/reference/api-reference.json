@@ -9,11 +9,11 @@
       "slug": "api-llmslim",
       "title": "API reference: llmslim",
       "subtitle": "Every public name in the llmslim package, with its signature and docstring.",
-      "description": "Signatures, type annotations and docstrings of the 80 public names in llmslim, generated from the main branch (llmslim 0.12.0 and the changes since, not released yet).",
+      "description": "Signatures, type annotations and docstrings of the 86 public names in llmslim, generated from the main branch (llmslim 0.12.0 and the changes since, not released yet).",
       "category": "API Reference",
       "searchIntent": "LLMSlim Python API reference for llmslim: signatures, parameters and return types.",
       "lastUpdated": "October 2026",
-      "readingTime": "37 min read",
+      "readingTime": "44 min read",
       "sections": [
         {
           "id": "about",
@@ -128,6 +128,66 @@
             "language": "python",
             "filename": "from llmslim import compress_documents",
             "code": "def compress_documents(\n    documents: Sequence[str],\n    query: Optional[str] = None,\n    target_ratio: float = 0.5,\n    context_role: Union[ContextRole, str] = ContextRole.RAG,\n    **kwargs,\n) -> List[CompressionResult]:\n    \"\"\"Compress a list of retrieved documents/chunks for a RAG pipeline.\n\n    When ``query`` is provided, the documents share one budget\n    (``target_ratio`` of their combined tokens) and it goes where the query\n    points: the most relevant documents stay whole and irrelevant ones are\n    left out (their ``compressed_text`` is empty). Without a query, each\n    document is compressed to ``target_ratio`` on its own.\n\n    Args:\n        documents: Retrieved document texts/chunks.\n        query: The user's query or search query, for relevance-aware\n            ranking.\n        target_ratio: Fraction of tokens to retain (across all documents\n            when ``query`` is given, per document otherwise).\n        context_role: Provenance/trust role for the documents.  Defaults to\n            :attr:`ContextRole.RAG` (untrusted) so that imperative wording\n            inside retrieved passages cannot be force-kept as a\n            hard-locked priority.  This is an intentional v0.3.1 behavioural\n            change from v0.3.0 (see the Phase 1 plan §8).  Pass a different\n            role (e.g. ``\"general\"``) to opt out.\n        **kwargs: Extra keyword arguments forwarded to\n            :func:`llmslim.core.compress`.\n\n    Returns:\n        A list of :class:`CompressionResult`, one per input document, in\n        the same order.\n\n    Example:\n        >>> from llmslim import compress_documents\n        >>> results = compress_documents(retrieved_chunks, query=user_query, target_ratio=0.4)\n        >>> context = \"\\n\\n\".join(r.compressed_text for r in results)\n        >>> total_saved = sum(r.tokens_saved for r in results)\n\n    .. versionchanged:: 0.8.0\n       With a query, the budget is shared across documents by relevance\n       (pass ``selection=\"proportional\"`` for the v0.7 per-document split).\n    \"\"\""
+          }
+        },
+        {
+          "id": "fit-text",
+          "title": "fit_text()",
+          "content": "Fit text to budget tokens, at most 2% over (budget * 1.02), focused on query when given.",
+          "codeSnippet": {
+            "language": "python",
+            "filename": "from llmslim import fit_text",
+            "code": "def fit_text(text: str, budget: int, query: Optional[str] = None) -> str:\n    \"\"\"Fit ``text`` to ``budget`` tokens, at most 2% over (``budget * 1.02``), focused on ``query`` when given.\n\n    Text that already fits comes back unchanged. Longer text is shortened in one of two ways:\n\n    - **JSON with a list** (an object or array, on one line or many) keeps every item of its longest list as one\n      compact line, and the items related to ``query`` whole, as :func:`shorten_json` does. So a fact deep inside\n      single-line JSON is kept, where compressing the JSON as text would keep only its start.\n    - **Any other text** is compressed: the parts that answer ``query`` are kept first, in their original order,\n      and logs and other line-structured text keep errors and mark what was left out. This includes text that\n      only looks like JSON, JSON Lines, and JSON without a list of three or more items.\n\n    The bound holds for any input. When shortening can't get within 2% of the budget (a text that is one long code\n    block, say, which compression keeps whole), the result is cut to the longest head that fits ``budget``. The 2%\n    keeps a text that compression brought close whole, instead of cutting off its end.\n\n    The MCP tool ``fit_context`` and ``POST /v1/context/fit`` of ``llmslim serve`` return what this returns. It is\n    deterministic and calls no model.\n\n    Args:\n        text: The text to fit: a document, a log, a tool output, JSON.\n        budget: The token budget, as :func:`count_tokens` counts tokens.\n        query: Optional question or request. The parts (or the JSON items) related to it are kept first.\n\n    Returns:\n        ``text`` itself when it fits, else a shorter text of at most ``budget * 1.02`` tokens.\n\n    Raises:\n        ValueError: If ``budget`` is not positive.\n\n    Example:\n        >>> from llmslim import fit_text\n        >>> log = \"\\n\".join(f\"12:00:{i % 60:02d} INFO request {i} ok\" for i in range(5000))\n        >>> short = fit_text(log + \"\\nERROR: disk full on /var\", 300, query=\"why did the job fail?\")\n        >>> \"ERROR: disk full on /var\" in short\n        True\n    \"\"\""
+          }
+        },
+        {
+          "id": "shorten-tool-output",
+          "title": "shorten_tool_output()",
+          "content": "Shorten one long tool output before it enters an agent's context, with a note that says so.",
+          "codeSnippet": {
+            "language": "python",
+            "filename": "from llmslim import shorten_tool_output",
+            "code": "def shorten_tool_output(\n    text: str,\n    query: Optional[str] = None,\n    *,\n    min_tokens: int = 1500,\n    keep_ratio: float = 0.35,\n    min_keep: int = 1000,\n    hint: str = SHELL_HINT,\n    compress_json: bool = False,\n) -> Optional[Tuple[str, int, int]]:\n    \"\"\"Shorten one long tool output before it enters an agent's context, with a note that says so.\n\n    Short output is left alone. Longer output keeps about ``keep_ratio`` of its tokens, and never fewer than\n    ``min_keep``:\n\n    - **Logs and other text** keep errors, failures and tracebacks first, then the lines most related to ``query``.\n      Runs of similar lines become one line and a count, and what was left out is marked.\n    - **JSON** is left as it is unless ``compress_json`` is true. Then JSON with a list keeps every item as one\n      compact line and the items related to ``query`` whole (see :func:`shorten_json`).\n\n    The new text starts with one line in square brackets that tells the model the output was shortened, from how\n    many tokens to about how many, what was kept, and ``hint``. Shorten each output once, when it arrives, and\n    keep the result: the same input and options always give the same text, so a prompt cache keeps matching. It\n    calls no model.\n\n    Args:\n        text: The tool output.\n        query: The command or request that produced it (a shell command, the tool's arguments, the user's\n            question). The lines or items related to it are kept first.\n        min_tokens: Output of this many tokens or fewer is left alone.\n        keep_ratio: The share of the output's tokens to aim for, between 0 and 1.\n        min_keep: The fewest tokens to aim for, whatever ``keep_ratio`` gives. Output that is not longer than\n            this is left alone.\n        hint: The last sentence of the note: what the model can do to see more. The default suits shell\n            commands (\"Run a narrower command to see more.\"); :data:`TOOL_HINT` suits tool calls.\n        compress_json: Also shorten JSON. Off by default: an agent that needs a field that was cut has to call\n            the tool again.\n\n    Returns:\n        ``(new_text, tokens_before, tokens_after)``, or ``None`` when ``text`` should be used as it is: it is\n        short enough, it is JSON and ``compress_json`` is false, or shortening would not make it smaller.\n        Tokens are counted as :func:`count_tokens` counts them, and ``tokens_after`` includes the note.\n\n    Example:\n        >>> from llmslim import TOOL_HINT, shorten_tool_output\n        >>> output = \"\\n\".join(f\"row {i}: synced ok\" for i in range(4000)) + \"\\nERROR: quota exceeded\"\n        >>> shortened = shorten_tool_output(output, \"sync the rows\", hint=TOOL_HINT)\n        >>> if shortened is not None:\n        ...     output, tokens_before, tokens_after = shortened\n        >>> \"ERROR: quota exceeded\" in output\n        True\n    \"\"\""
+          }
+        },
+        {
+          "id": "tool-hint",
+          "title": "TOOL_HINT",
+          "content": "The hint for shorten_tool_output when the output came from a tool call, not from a shell command: it ends the note with what the model can do to see the rest.",
+          "codeSnippet": {
+            "language": "python",
+            "filename": "from llmslim import TOOL_HINT",
+            "code": "TOOL_HINT: str = 'Call the tool again with a narrower request to see more.'"
+          }
+        },
+        {
+          "id": "shorten-json",
+          "title": "shorten_json()",
+          "content": "Shorten a JSON document to about budget tokens without silently dropping list items.",
+          "codeSnippet": {
+            "language": "python",
+            "filename": "from llmslim import shorten_json",
+            "code": "def shorten_json(text: str, budget: int, query: Optional[str] = None) -> Optional[str]:\n    \"\"\"Shorten a JSON document to about ``budget`` tokens without silently dropping list items.\n\n    The longest list in the document (the document itself, or a list one or two keys inside it, as in\n    ``{\"items\": [...]}`` or ``{\"data\": {\"items\": [...]}}``) is written one item per line:\n\n    - every item stays, in a compact form with its short fields (ids, names, titles, states, dates, numbers and\n      flags; long text is cut to its first words, and nested lists and objects are summarized);\n    - the items that share the most words with ``query`` stay whole, in up to half of the budget;\n    - only when even the compact lines don't fit are items dropped, from the middle, with a line that says how\n      many and names them.\n\n    The result starts with a line that describes the list, then the document's other top-level fields, compacted.\n    It is text for a model to read, not JSON. It is deterministic and calls no model.\n\n    Args:\n        text: A JSON object or array (surrounding whitespace allowed).\n        budget: Tokens to aim for, as :func:`count_tokens` counts them. The result is about this size, not a hard\n            bound: the first lines and the dropped-items line can take it over. :func:`fit_text` holds JSON to\n            its budget.\n        query: Optional words (a question, or the call that produced the JSON) that pick the items kept whole.\n\n    Returns:\n        The shortened text, or ``None`` when there is nothing to shorten this way: ``text`` is not a JSON object\n        or array (see :func:`is_json`), it has no list of three or more items at those levels, or it is nested\n        too deeply to write out. A caller then shortens it as text, as :func:`fit_text` does.\n\n    Raises:\n        ValueError: If ``budget`` is not positive.\n\n    Example:\n        >>> import json\n        >>> from llmslim import shorten_json\n        >>> events = [{\"id\": i, \"title\": f\"Review {i}\", \"notes\": \"Bring the slides. \" * 40} for i in range(200)]\n        >>> events[150][\"title\"] = \"Dentist, 4 pm\"\n        >>> short = shorten_json(json.dumps({\"events\": events, \"next\": None}), 3000, query=\"dentist\")\n        >>> print(\"\\n\".join(short.splitlines()[:3]))\n        JSON list at .events: 200 items, one per line; the 1 related to the call are whole, the others show their short fields.\n        Around the list: {\"next\":null}\n        {\"id\":0,\"title\":\"Review 0\",\"notes\":\"Bring the slides. Bring the slides. Bring t…\"}\n    \"\"\""
+          }
+        },
+        {
+          "id": "is-json",
+          "title": "is_json()",
+          "content": "Whether text is a JSON object or array.",
+          "codeSnippet": {
+            "language": "python",
+            "filename": "from llmslim import is_json",
+            "code": "def is_json(text: str) -> bool:\n    \"\"\"Whether ``text`` is a JSON object or array.\n\n    Surrounding whitespace is allowed. A JSON scalar (``\"text\"``, ``42``, ``true``, ``null``), text that only\n    starts like JSON, several JSON documents one after another (JSON Lines) and JSON nested too deeply for Python\n    to parse all give ``False``. The text is parsed to find out, so the time grows with its length.\n\n    Args:\n        text: The text to check.\n\n    Returns:\n        ``True`` when the whole of ``text`` is one JSON object or array. It never raises.\n\n    Example:\n        >>> from llmslim import is_json\n        >>> is_json('{\"events\": []}'), is_json(\"[1, 2\"), is_json(\"42\")\n        (True, False, False)\n    \"\"\""
+          }
+        },
+        {
+          "id": "warmup",
+          "title": "warmup()",
+          "content": "Pay the one-time costs of compressing, fitting and shortening now, so the first real call doesn't.",
+          "codeSnippet": {
+            "language": "python",
+            "filename": "from llmslim import warmup",
+            "code": "def warmup() -> None:\n    \"\"\"Pay the one-time costs of compressing, fitting and shortening now, so the first real call doesn't.\n\n    The first call in a process loads the token counter (tiktoken reads its encoding from disk, when tiktoken is\n    installed) and imports the modules that ``import llmslim`` leaves for later. This runs :func:`compress`,\n    :func:`fit_text` and :func:`shorten_tool_output` once each on a few lines of built-in text, with and without\n    a query, on prose, a log and JSON, so that all of it is loaded. Call it when a service starts, or in a\n    worker's initializer.\n\n    It calls no model, reads no file of yours and downloads nothing (tiktoken fetches its encoding the first time\n    it is ever used on a machine, as it would on the first call). It covers the default path only: not\n    :mod:`llmslim.memory`, and not an embedding or reranking model you opt into. It may be called from any\n    thread; a second call returns at once, and a call made while another is running waits for it.\n\n    Example:\n        >>> import llmslim\n        >>> llmslim.warmup()  # at start-up\n        >>> llmslim.fit_text(tool_output, 2000, query=\"why did the build fail?\")  # no first-call delay\n    \"\"\""
           }
         },
         {

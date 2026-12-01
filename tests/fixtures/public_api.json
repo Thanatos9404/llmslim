@@ -1390,6 +1390,11 @@
           "signature": "(runtime: ContextRuntime, session_id: str, _messages: list[Mapping[str, Any]] = <factory>, _lock: Optional[asyncio.Lock] = None, _lock_loop: Optional[asyncio.AbstractEventLoop] = None) -> None",
           "status": "stable"
         },
+        "TOOL_HINT": {
+          "kind": "data",
+          "status": "stable",
+          "type": "str"
+        },
         "TransformersKVSession": {
           "bases": [
             "object"
@@ -1489,6 +1494,11 @@
           "signature": "(original_tokens: int, compressed_tokens: int, model: str = 'gpt-5', requests_per_day: int = 1000) -> CostEstimate",
           "status": "stable"
         },
+        "fit_text": {
+          "kind": "function",
+          "signature": "(text: str, budget: int, query: Optional[str] = None) -> str",
+          "status": "stable"
+        },
         "gemini_cached_content_request": {
           "kind": "function",
           "signature": "(prepared: PreparedContext, policy: CachePolicy, *, minimum_tokens: int = 2048) -> dict[str, Any]",
@@ -1507,6 +1517,11 @@
         "get_mode": {
           "kind": "function",
           "signature": "(name: str) -> OptimizationMode",
+          "status": "stable"
+        },
+        "is_json": {
+          "kind": "function",
+          "signature": "(text: str) -> bool",
           "status": "stable"
         },
         "list_modes": {
@@ -1574,9 +1589,24 @@
           "signature": "(prepared: PreparedContext) -> list[Dict[str, str]]",
           "status": "stable"
         },
+        "shorten_json": {
+          "kind": "function",
+          "signature": "(text: str, budget: int, query: Optional[str] = None) -> Optional[str]",
+          "status": "stable"
+        },
+        "shorten_tool_output": {
+          "kind": "function",
+          "signature": "(text: str, query: Optional[str] = None, *, min_tokens: int = 1500, keep_ratio: float = 0.35, min_keep: int = 1000, hint: str = 'Run a narrower command to see more.', compress_json: bool = False) -> Optional[Tuple[str, int, int]]",
+          "status": "stable"
+        },
         "vllm_chat_request": {
           "kind": "function",
           "signature": "(prepared: PreparedContext, policy: CachePolicy, *, tenant_cache_salt: Optional[str] = None) -> dict[str, Any]",
+          "status": "stable"
+        },
+        "warmup": {
+          "kind": "function",
+          "signature": "() -> None",
           "status": "stable"
         }
       },

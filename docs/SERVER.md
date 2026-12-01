@@ -161,7 +161,20 @@ The sections appear only when the history doesn't fit the budget, and only for t
 and accepts a result up to 2% over, so `tokens` is at most `budget * 1.02`, for any text. When compression can't get
 within that (one long code block, say, which compression keeps whole), the result is cut to the longest head that
 fits `budget` itself. The 2% spares a text compression brought close from losing its end to that cut. If you need a
-hard ceiling, ask for 2% less: `"budget": 1960` for 2,000 tokens. MCP's `fit_context` is the same function.
+hard ceiling, ask for 2% less: `"budget": 1960` for 2,000 tokens. MCP's `fit_context` is the same function, and so
+is `llmslim.fit_text` in Python.
+
+### Fit reads JSON
+
+Send JSON as the string `text`, like any other text. When it is one JSON object or array (on one line or many) with
+a list of three or more items, `fit` does not cut the JSON text. It returns plain text with one compact line per item
+of the longest list, the items related to `query` whole, and the document's other top-level fields on a line of
+their own. Items are dropped, from the middle and by name, only when even the compact lines don't fit. So a fact deep
+inside a single-line API response survives, where cutting the text kept only its start.
+
+The same bound holds: `tokens` is at most `budget * 1.02`. JSON without such a list, JSON Lines, JSON cut short and
+anything else that is not one JSON document is compressed as text, exactly as before
+([UPGRADING.md](UPGRADING.md#fit-reads-json)).
 
 ## Chat with memory: an OpenAI-compatible endpoint (experimental)
 

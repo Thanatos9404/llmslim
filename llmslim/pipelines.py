@@ -226,7 +226,10 @@ def compress_documents(
         and len(documents) > 1
         and kwargs.get("selection", "auto") != "proportional"
     ):
-        return _focus_documents(documents, query, target_ratio, context_role, kwargs)
+        from .tokens import use_token_counter
+
+        with use_token_counter(kwargs.get("token_counter")):
+            return _focus_documents(documents, query, target_ratio, context_role, kwargs)
     return [
         compress(
             doc,

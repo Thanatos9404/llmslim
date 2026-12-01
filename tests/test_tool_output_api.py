@@ -30,6 +30,7 @@ from llmslim import (
     warmup,
 )
 from llmslim import _fit as fit_module
+from llmslim.tokens import token_counter_for, use_token_counter
 
 try:
     from hypothesis import HealthCheck, given, settings
@@ -147,8 +148,9 @@ def test_the_signatures_1_x_keeps():
         ("budget", "POSITIONAL_OR_KEYWORD", None),
         ("query", "POSITIONAL_OR_KEYWORD", None),
     ]
-    assert _parameters(fit_text) == text_budget_query
-    assert _parameters(shorten_json) == text_budget_query
+    counter = ("token_counter", "KEYWORD_ONLY", None)
+    assert _parameters(fit_text) == [*text_budget_query, counter]
+    assert _parameters(shorten_json) == [*text_budget_query, counter]
     assert _parameters(is_json) == [("text", "POSITIONAL_OR_KEYWORD", None)]
     assert _parameters(warmup) == []
     assert _parameters(shorten_tool_output) == [
@@ -159,6 +161,7 @@ def test_the_signatures_1_x_keeps():
         ("min_keep", "KEYWORD_ONLY", 1000),
         ("hint", "KEYWORD_ONLY", "Run a narrower command to see more."),
         ("compress_json", "KEYWORD_ONLY", False),
+        counter,
     ]
     for function in (fit_text, shorten_json, is_json, warmup, shorten_tool_output):
         assert inspect.getdoc(function)
@@ -652,20 +655,76 @@ if given is not None:
         st.one_of(st.none(), st.text(max_size=30)),
         st.booleans(),
         st.sampled_from([None, 0, 2]),
+        st.sampled_from([None, "claude", "gpt-4o"]),
     )
     def test_fit_is_at_most_two_percent_over_for_any_json(
-        document, budget, query, ascii_only, indent
+        document, budget, query, ascii_only, indent, model
     ):
+        count = count_tokens if model is None else token_counter_for(model)
         text = json.dumps(document, ensure_ascii=ascii_only, indent=indent)
-        fitted = fit_text(text, budget, query)
-        assert count_tokens(fitted) <= budget * 1.02
-        if count_tokens(text) <= budget:
+        fitted = fit_text(text, budget, query, token_counter=model)
+        assert count(fitted) <= budget * 1.02
+        if count(text) <= budget:
             assert fitted == text
         else:
-            assert fitted == fit_text(text, budget, query)
+            assert fitted == fit_text(text, budget, query, token_counter=model)
         fitted.encode("utf-8")
-        shortened = shorten_json(text, budget, query)
+        shortened = shorten_json(text, budget, query, token_counter=model)
         assert shortened is None or isinstance(shortened, str)
+
+
+# ----------------------------------------------------------------------------- the token counter asked for
+
+
+def test_json_is_fitted_in_the_tokens_of_the_counter_asked_for():
+    """With a model named, the budget of the JSON path is in that model's tokens, as on the text path."""
+    claude = token_counter_for("claude")
+    text = calendar()
+    for budget in (1000, 2000, 6000, 30_000):
+        fitted = fit_text(text, budget, QUESTION, token_counter="claude-sonnet-4-5")
+        assert fitted.startswith("JSON list at .items: 300 items") and FACT in fitted
+        assert claude(fitted) <= budget * 1.02
+        with use_token_counter("claude"):  # the active counter, without the argument
+            assert fit_text(text, budget, QUESTION) == fitted
+        assert fit_text(text, budget, QUESTION, token_counter=claude) == fitted
+    # Claude's count runs higher than the default one, so the same budget holds less text
+    default = fit_text(text, 2000, QUESTION)
+    assert count_tokens(default) <= 2000 * 1.02 < claude(default)
+    assert len(fit_text(text, 2000, QUESTION, token_counter="claude")) < len(default)
+    # the argument is not left active afterwards
+    assert fit_text(text, 2000, QUESTION) == default
+
+
+def test_a_counter_of_your_own_bounds_json_too():
+    calls = []
+
+    def characters(text: str) -> int:
+        calls.append(len(text))
+        return len(text)
+
+    text = calendar()
+    for budget in (300, 5000, 40_000):
+        fitted = fit_text(text, budget, QUESTION, token_counter=characters)
+        assert 0 < len(fitted) <= budget * 1.02
+    assert FACT in fit_text(text, 5000, QUESTION, token_counter=characters) and calls
+    with pytest.raises(ValueError, match="budget must be a positive number of tokens"):
+        fit_text(text, 0, token_counter=characters)
+
+
+def test_shorten_json_and_shorten_tool_output_count_with_the_counter_asked_for():
+    claude = token_counter_for("claude")
+    text = calendar()
+    in_claude_tokens = shorten_json(text, 2000, QUESTION, token_counter="claude")
+    assert in_claude_tokens is not None and FACT in in_claude_tokens
+    assert claude(in_claude_tokens) <= 2000 * 1.1
+    with use_token_counter("claude"):
+        assert shorten_json(text, 2000, QUESTION) == in_claude_tokens
+    assert shorten_json(text, 2000, QUESTION) != in_claude_tokens
+    new_text, before, after = shorten_tool_output(
+        text, QUESTION, compress_json=True, token_counter="claude"
+    )
+    assert FACT in new_text and (before, after) == (claude(text), claude(new_text))
+    assert before > count_tokens(text)
 
 
 # ----------------------------------------------------------------------------- warmup

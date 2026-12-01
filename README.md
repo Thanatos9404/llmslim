@@ -148,7 +148,7 @@ Two of the six sentences are dropped; the invoice number, amounts, plan change,
 and refund request are kept. The default extractive mode only selects sentences
 from your input, so the same input always gives the same output. The base install
 estimates tokens at about 4 characters per token and prints a one-line warning
-saying so. With `pip install "llmslim[fast-tokens]"`, tokens are counted with
+saying so (`LLMSLIM_QUIET_TOKENIZER=1` turns the warning off). With `pip install "llmslim[fast-tokens]"`, tokens are counted with
 tiktoken instead: on this input the same four sentences are kept, and the count
 reads `107 -> 72 tokens (32.7% fewer)`.
 
@@ -610,9 +610,80 @@ Every rewrite is validated for structure, instruction retention, entity retentio
 and similarity. If a hybrid rewrite fails validation, LLMSlim returns the extractive
 result instead and reports why in `rewrite_metadata.failure_reasons`.
 
+### 5. Token Budgets for the Model You Use
+
+By default LLMSlim counts tokens with tiktoken's `cl100k_base` (or estimates about 4 characters per token when
+tiktoken is not installed). That is an OpenAI encoding, not every model's tokenizer. Claude counts more tokens for
+the same text: in one measurement on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens `cl100k_base`
+counted, so a budget counted the default way came out well over it. Name the model, and tokens are counted the way
+its family counts:
+
+```python
+from llmslim import compress, count_tokens, plan_context, use_token_counter
+from llmslim.memory import Memory
+
+count_tokens(text, model="claude-sonnet-4-5")
+compress(text, target_ratio=0.5, token_counter="claude-sonnet-4-5")
+
+memory = Memory("memory.db", token_counter="claude-sonnet-4-5")   # every search of this memory
+memory.search(question, user_id="asha", budget=1500)
+memory.search(question, user_id="asha", budget=1500, token_counter="gpt-4o")   # or one search
+
+with use_token_counter("claude-sonnet-4-5"):   # everything else: the planner, the framework integrations
+    plan = plan_context(messages=messages, documents=documents, query=question)
+```
+
+| Model name | Counted with |
+|---|---|
+| has `claude` or `anthropic` in it | LLMSlim's Claude estimate (below) |
+| `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `gpt-5` and later, `o1`, `o3`, `o4-mini`, `chatgpt-*`, `codex*`, `gpt-oss` | tiktoken's `o200k_base` (the default count when it can't be loaded) |
+| any other name: `gpt-4`, `gpt-3.5`, Gemini, open models, a name LLMSlim does not know | the default count, as before |
+
+Case and provider prefixes (`openai/`, `anthropic/`, `azure/`, `us.anthropic.`, `ft:`) don't matter, and a name
+LLMSlim cannot place never raises. `compress`, `ContextCompressor`, `compress_documents`, `compress_chat_messages`,
+`Memory` and `Memory.search` take `token_counter`; `llmslim serve` and `llmslim mcp` take `--model`, and a search or
+fit request, or a `recall` or `fit_context` call, can name a `model` of its own. `use_token_counter` covers the rest
+for the thread or task it runs in.
+
+**The Claude estimate.** Anthropic publishes no tokenizer to run locally, so LLMSlim estimates, and the estimate is
+made to count high rather than low:
+- ASCII letters and white space count 1/2.1 of a token for each byte; every other ASCII character (a digit, a
+  punctuation mark) counts one token; a character outside ASCII counts 1, 2 or 4 tokens by its length in UTF-8.
+- It is never below UTF-8 bytes / 2.1. That ratio did not count low in 731 checks against Anthropic's token counting
+  endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count in full
+  because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON,
+  code and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and
+  never counted low in those checks.
+- It is an estimate, not a bound. It was not measured on source code, on text outside the Latin alphabet or on other
+  Claude models, and a long random string (base64, a key) can still count low.
+- It runs high on ordinary English text, on purpose, so that a budget is not exceeded. So a budget of 2,000 holds
+  about half the characters it did, and fewer real tokens than 2,000.
+
+**Your own counter.** Wherever a model name goes, a function from text to a number of tokens goes too, such as the
+tokenizer of an open model:
+
+```python
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-3.3-70B-Instruct")
+
+def llama_tokens(text: str) -> int:
+    return len(tokenizer.encode(text, add_special_tokens=False))
+
+context = memory.search(question, user_id="asha", budget=1500, token_counter=llama_tokens)
+```
+
+The function must give the same number for the same text, and counts are cached for each function, so pass the same
+function each time, not a new `lambda` per call. A search counts hundreds of small pieces, so a function that calls
+a provider's token counting endpoint for each one is slow: use such a function to check a finished prompt, not as
+the counter.
+
+Without tiktoken, the first default count logs one warning for the process. `LLMSLIM_QUIET_TOKENIZER=1` turns it
+off.
+
 ---
 
-### 5. Fit Text and Tool Output for an Agent
+### 6. Fit Text and Tool Output for an Agent
 
 The functions the MCP server, `llmslim serve` and the proxy use on long text are public, for an agent runtime that
 calls them itself:
@@ -632,7 +703,7 @@ if shortened is not None:  # None: short enough already, or JSON, which is left 
     tool_output, tokens_before, tokens_after = shortened
 ```
 
-- **`fit_text(text, budget, query=None)`** returns text that fits as it is. Logs keep their errors and mark what was
+- **`fit_text(text, budget, query=None, *, token_counter=None)`** returns text that fits as it is. Logs keep their errors and mark what was
   left out, and prose keeps the parts that answer the query, in order. JSON with a list (even on a single line) keeps
   every item of the list as one compact line and the items that match the query whole, so a fact deep inside an API
   response survives. The MCP tool `fit_context` and `POST /v1/context/fit` return the same text.
@@ -642,6 +713,9 @@ if shortened is not None:  # None: short enough already, or JSON, which is left 
 - **Without a query, JSON keeps short fields, not meaning.** When the compact lines don't fit the budget, each item
   is reduced to its identifying fields (`id`, `name`, `title`, `status`, dates and the like), and then items are
   dropped from the middle, by name. Pass the question or the tool call as `query` to keep the items it is about.
+- **Budgets in your model's tokens.** `fit_text`, `shorten_tool_output` and `shorten_json` take `token_counter`
+  (a model name such as `"claude-sonnet-4-5"`, or a function), as in
+  [the section above](#5-token-budgets-for-the-model-you-use). JSON is counted with it too.
 - **Nothing here calls a model.** The same input and options always give the same text.
 
 The first call in a process is slower than the rest: see [Cold start](#cold-start).
@@ -660,6 +734,9 @@ pages get paid for again and again, and they add to the context that Claude Code
   stays valid.
 - Output of Claude Code's own `Read`, `Edit` and `Write` tools is never touched. A file printed through the shell
   (`cat`, `head`) counts as shell output.
+- It counts tokens as Claude does, with [LLMSlim's Claude estimate](#5-token-budgets-for-the-model-you-use). Its
+  default thresholds were raised to match, so it shortens the same output it did in 0.12
+  ([docs/PROXY.md](docs/PROXY.md#how-tokens-are-counted)).
 
 `llmslim wrap` and `llmslim proxy` are experimental: they may change in a minor release
 ([API stability](docs/API_STABILITY.md#experimental)).
@@ -717,6 +794,10 @@ memory.add([{"role": "user", "content": "I'm allergic to peanuts."}], user_id="a
 context = memory.search("Am I allergic to anything?", user_id="asha", budget=1500)
 print(context.text)  # put it in the prompt as untrusted data
 ```
+
+The budget is counted with tiktoken's `cl100k_base` unless you name the model. For a Claude model, use
+`Memory("memory.db", token_counter="claude-sonnet-4-5")`: Claude counts more tokens for the same text
+([token budgets](#5-token-budgets-for-the-model-you-use)).
 
 On BEAM's 1M-token conversations (held-out, run once), `Memory.search` with its reranker scored on par with Mem0 at
 2,500 and 10,000 tokens (+1.2 and +0.6 points, neither significant), 60x and 28.6x cheaper per 1,000 questions at

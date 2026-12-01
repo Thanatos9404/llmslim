@@ -17,9 +17,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from .tokens import count_tokens
+from .tokens import TokenCounter, _with_token_counter, count_tokens
 
 _SHORT = 80  # characters a string keeps in a compact item
 _MIN_ITEMS = 3  # smaller lists aren't worth restructuring
@@ -163,7 +163,14 @@ def is_json(text: str) -> bool:
     return _parse(text) is not _NOT_JSON
 
 
-def shorten_json(text: str, budget: int, query: Optional[str] = None) -> Optional[str]:
+@_with_token_counter
+def shorten_json(
+    text: str,
+    budget: int,
+    query: Optional[str] = None,
+    *,
+    token_counter: Union[TokenCounter, str, None] = None,
+) -> Optional[str]:
     """Shorten a JSON document to about ``budget`` tokens without silently dropping list items.
 
     The longest list in the document (the document itself, or a list one or two keys inside it, as in
@@ -180,10 +187,13 @@ def shorten_json(text: str, budget: int, query: Optional[str] = None) -> Optiona
 
     Args:
         text: A JSON object or array (surrounding whitespace allowed).
-        budget: Tokens to aim for, as :func:`count_tokens` counts them. The result is about this size, not a hard
+        budget: Tokens to aim for, in the tokens ``token_counter`` counts. The result is about this size, not a hard
             bound: the first lines and the dropped-items line can take it over. :func:`fit_text` holds JSON to
             its budget.
         query: Optional words (a question, or the call that produced the JSON) that pick the items kept whole.
+        token_counter: How to count tokens: a model name or a function from text to a number of tokens (see
+            :func:`llmslim.tokens.token_counter_for`). Without it, the counter :func:`use_token_counter` made
+            active, else the default count.
 
     Returns:
         The shortened text, or ``None`` when there is nothing to shorten this way: ``text`` is not a JSON object

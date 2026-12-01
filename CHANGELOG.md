@@ -38,6 +38,12 @@ do, every name that left an `__all__` and where to import it from now, and how t
 - **`fit` stays within about 2% of its budget for any text,** and cuts text that compression can't shrink that far.
 - **`fit` reads JSON.** JSON with a list comes back as one compact line per item, not as a cut of the JSON text
   (see Changed). Text that is not JSON is fitted exactly as before.
+- **Token counts for Claude.** Nothing changes until a model is named, with three exceptions:
+  `count_tokens(text, model=...)` now uses the name it used to ignore, `llmslim wrap claude` and `llmslim proxy`
+  count tool output in Claude's tokens (their defaults are doubled, so they cut where they did; a `--min-tokens`
+  or `--min-keep` of your own now means Claude's tokens), and the chat
+  endpoint counts its memory budget in Claude's tokens for a Claude model. With a Claude model named, a budget holds
+  about half the text (see Fixed).
 
 ### Breaking
 - **Python 3.10 or newer is required.** Python 3.9 is no longer supported: it reached end of life in October 2025,
@@ -46,6 +52,32 @@ do, every name that left an `__all__` and where to import it from now, and how t
   - The extras lose their `python_version >= '3.10'` markers, and `mongodb` drops a dead pin for Python 3.8.
 
 ### Added
+- **Token counting per model, and counters of your own.** `count_tokens(text, model=...)` counts the way the
+  model's family does, and everything that takes a token budget can be told how to count.
+  - **Which counter a name gets** (`token_counter_for(model)`): a name with `claude` or `anthropic` in it gets
+    LLMSlim's Claude estimate; `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `gpt-5` and later, the `o` series, `chatgpt-*`,
+    `codex*` and `gpt-oss` get tiktoken's `o200k_base` (the default count when it can't be loaded); every other
+    name, `gpt-4`, `gpt-3.5`, Gemini and unknown names included, counts as before. Case and provider prefixes
+    (`openai/`, `anthropic/`, `azure/`, `ft:`) are ignored, and an unknown name never raises.
+  - **`token_counter`**, a model name or a function from text to a number of tokens, on `compress`,
+    `ContextCompressor` and its `compress`, `compress_documents`, `compress_chat_messages`, `Memory`,
+    `Memory.search`, `fit_text` and the proxy's `Policy`. An argument wins over the object's own counter, which
+    wins over a block's.
+  - **`use_token_counter(counter)`** sets the counter for everything run inside its `with` block, in that thread
+    or task: the context planner, the runtime and the framework integrations, which take no argument of their
+    own.
+  - **`--model`** on `llmslim serve` and `llmslim mcp`; an optional **`model`** field on
+    `POST /v1/memories/search` and `POST /v1/context/fit` (the response then says how it counted, in
+    `token_counter`; a `model` that is not a name of at most 200 characters is a 400); an optional `model` input
+    on the MCP tools `recall` and `fit_context`.
+  - `CompressionResult.token_counter_used`, the planner's `token_counter` and `get_active_token_counter_name()`
+    can now read `"claude-estimate"`, `"tiktoken:o200k_base"` or `"custom"`.
+  - Counts that `Memory.search` caches are kept per counter, so two counters never see each other's numbers,
+    from any number of threads. A cached count with the default counter costs about 50 ns more than before.
+  - New names: `token_counter_for`, `use_token_counter` and `TokenCounter`, in `llmslim` and `llmslim.tokens`.
+    The public API snapshot and the API reference are regenerated.
+- **`LLMSLIM_QUIET_TOKENIZER=1` turns off the warning that tiktoken is unavailable.** It was already logged once
+  per process; that now holds when several threads reach the fallback together. `true`, `yes` and `on` work too.
 - **`llmslim mcp --transport http` shares one memory across machines.** The MCP server also speaks MCP's Streamable
   HTTP transport, so the clients on a laptop, a desktop and a CI runner can use one memory. It follows
   `llmslim serve`:
@@ -191,12 +223,14 @@ do, every name that left an `__all__` and where to import it from now, and how t
 - **The tool-output functions are public.** `llmslim` now exports what the MCP server, `llmslim serve`, the proxy
   and the LangChain middleware use on long text, with docstrings, type annotations and signatures that stay for
   all of 1.x (`docs/API_STABILITY.md`):
-  - `fit_text(text, budget, query=None)` fits any text to a token budget, at most 2% over;
+  - `fit_text(text, budget, query=None, *, token_counter=None)` fits any text to a token budget, at most 2% over;
   - `shorten_tool_output(text, query=None, *, min_tokens=1500, keep_ratio=0.35, min_keep=1000, hint=...,
-    compress_json=False)` shortens one long tool output, with a note, and returns `(new_text, tokens_before,
+    compress_json=False, token_counter=None)` shortens one long tool output, with a note, and returns `(new_text, tokens_before,
     tokens_after)` or `None`; `TOOL_HINT` is the note's last sentence for tool calls;
-  - `shorten_json(text, budget, query=None)` shortens JSON with a list, one item per line, or returns `None`,
-    and `is_json(text)` says whether a text is one JSON object or array.
+  - `shorten_json(text, budget, query=None, *, token_counter=None)` shortens JSON with a list, one item per line,
+    or returns `None`, and `is_json(text)` says whether a text is one JSON object or array.
+
+  Each budget is counted with `token_counter` (a model name or a function, see Fixed), on the JSON path too.
 
   They were importable only from `llmslim._fit`, `llmslim._tool_output` and `llmslim._json_output`. Those paths
   still import the same functions, and `llmslim.mcp_server.fit_text` is the same function too. Two edges are now
@@ -391,6 +425,34 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
 - The proxy answers a path it can't forward (one starting with `//`) with a 400 instead of a 500.
 
 ### Fixed
+- **Token budgets ran over for Claude models.** Every budget was counted with tiktoken's `cl100k_base`, and the
+  docstring of `count_tokens` called that a close match for Claude. It is an OpenAI encoding: in one measurement
+  on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens it counted, so text fitted to a budget came out
+  well over it in the real prompt.
+  - Naming the model (see Added) counts Claude's tokens with an estimate made to run high: ASCII letters and
+    white space at 1/2.1 of a token for each byte, one token for every other ASCII character, and 1, 2 or 4
+    tokens for a character outside ASCII, by its length in UTF-8. It is never below UTF-8 bytes / 2.1, the ratio
+    that did not count low in 731 checks against Anthropic's token counting endpoint (`claude-haiku-5-5`, chat
+    history and task logs in English), and it needs no tokenizer and no network. Digits and punctuation count
+    in full because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count
+    on dense JSON, code and emoji. The estimate as it is was checked against real Claude token counts, tool
+    output included, and never counted low in those checks.
+  - It is an estimate, not a bound: it was not measured on source code, on text outside the Latin alphabet or
+    on other Claude models, and long random strings (base64, keys) can still count low. It runs high on
+    ordinary English text, on purpose, so a budget holds about half the text it held with the default count.
+    The tests check its floor, its ceiling of one token per byte, that adding text never lowers it, and that it
+    is never below tiktoken's count on a fixed sample of prose, code, JSON, logs, twelve scripts and emoji. They
+    do not call Anthropic.
+  - `llmslim wrap claude` and `llmslim proxy` now count this way, since their traffic is Claude's. The same text
+    counts about twice as much, so their defaults are doubled to cut where 0.12 did: `--min-tokens` 3000 (was
+    1500) and `--min-keep` 2000 (was 1000), on `Policy` too. On 16 samples of tool output, text of 1,500
+    `cl100k_base` tokens came to 2,998 estimated tokens at the median, and text of 1,000 to 2,032. The proxy
+    shortens the same output it did, so the published Claude Code benchmark still describes the default. A
+    threshold you set yourself is now in Claude's tokens, and the notes and `llmslim proxy stats` show about
+    twice the numbers for the same text.
+  - The chat endpoint of `llmslim serve` counts its memory budget in Claude's tokens when the request's `model`
+    is a Claude model.
+  - The docs no longer call the default count a close match for Claude. `docs/UPGRADING.md` covers what changes.
 - **The proxy no longer adds a bare `?` to requests, or fails on deeply nested JSON.**
   - `llmslim proxy` and `llmslim wrap` sent a request without a query string, such as `POST /v1/messages`, upstream
     as `POST /v1/messages?`, and a strict upstream answered 404. Such a request now goes out as it came in; a query

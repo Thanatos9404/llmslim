@@ -11,11 +11,11 @@ and omitted spans are marked. Nothing here calls a model.
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 from ._fit import fit_text
 from ._json_output import is_json, shorten_json
-from .tokens import count_tokens
+from .tokens import TokenCounter, _with_token_counter, count_tokens
 
 SHELL_HINT = "Run a narrower command to see more."
 TOOL_HINT: str = "Call the tool again with a narrower request to see more."
@@ -23,6 +23,7 @@ TOOL_HINT: str = "Call the tool again with a narrower request to see more."
 it ends the note with what the model can do to see the rest."""
 
 
+@_with_token_counter
 def shorten_tool_output(
     text: str,
     query: Optional[str] = None,
@@ -32,6 +33,7 @@ def shorten_tool_output(
     min_keep: int = 1000,
     hint: str = SHELL_HINT,
     compress_json: bool = False,
+    token_counter: Union[TokenCounter, str, None] = None,
 ) -> Optional[Tuple[str, int, int]]:
     """Shorten one long tool output before it enters an agent's context, with a note that says so.
 
@@ -60,11 +62,14 @@ def shorten_tool_output(
             commands ("Run a narrower command to see more."); :data:`TOOL_HINT` suits tool calls.
         compress_json: Also shorten JSON. Off by default: an agent that needs a field that was cut has to call
             the tool again.
+        token_counter: How to count every token number here: a model name or a function from text to a number
+            of tokens (see :func:`llmslim.tokens.token_counter_for`). Without it, the counter
+            :func:`use_token_counter` made active, else the default count.
 
     Returns:
         ``(new_text, tokens_before, tokens_after)``, or ``None`` when ``text`` should be used as it is: it is
         short enough, it is JSON and ``compress_json`` is false, or shortening would not make it smaller.
-        Tokens are counted as :func:`count_tokens` counts them, and ``tokens_after`` includes the note.
+        Tokens are counted with ``token_counter``, and ``tokens_after`` includes the note.
 
     Example:
         >>> from llmslim import TOOL_HINT, shorten_tool_output

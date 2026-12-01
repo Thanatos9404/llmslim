@@ -179,10 +179,10 @@ server.
 | Tool | What it does | Changes data |
 |---|---|---|
 | `remember(text, role="user", session=None)` | Stores a message word for word and returns its id. | Adds |
-| `recall(query, budget=2000, session=None)` | Returns the stored messages that answer the question, under their dates and whole where they fit, within the budget. | No |
+| `recall(query, budget=2000, session=None, model=None)` | Returns the stored messages that answer the question, under their dates and whole where they fit, within the budget. | No |
 | `list_memories(limit=20, session=None)` | Lists recent messages with their ids, newest first. | No |
 | `forget(memory_id)` | Deletes one message. It can't be undone. | Deletes |
-| `fit_context(text, budget=2000, query=None)` | Shrinks a long text to the budget, keeping what answers the query, in order. JSON with a list keeps every item as one compact line, and the items that match the query whole. | No |
+| `fit_context(text, budget=2000, query=None, model=None)` | Shrinks a long text to the budget, keeping what answers the query, in order. JSON with a list keeps every item as one compact line, and the items that match the query whole. | No |
 
 The server also sends the client short instructions:
 - call `recall` before answering anything that may depend on earlier conversations;
@@ -196,6 +196,18 @@ search response, even on a single line, keeps every item of its longest list by 
 inside it is not cut off with the end of the line. Anything that is not JSON with a list is compressed as text, as
 before ([UPGRADING.md](UPGRADING.md#fit-reads-json)).
 
+**Budgets for a Claude client.** Budgets are counted with tiktoken's `cl100k_base` by default, and Claude counts more
+tokens for the same text (1.4 to 1.9 times as many in one measurement). Start the server with a model name, and
+`recall` and `fit_context` count the way that model's family does:
+
+```bash
+claude mcp add llmslim -- llmslim mcp --model claude-sonnet-4-5
+```
+
+A call can also pass `model` itself, which wins for that call. The Claude count is an estimate made to run high, so
+the same budget returns less text; a name LLMSlim does not know counts the default way
+([the rules](../README.md#5-token-budgets-for-the-model-you-use)).
+
 ## Options
 
 | Flag | Environment variable | Default | Meaning |
@@ -204,6 +216,7 @@ before ([UPGRADING.md](UPGRADING.md#fit-reads-json)).
 | `--user-id ID` | `LLMSLIM_USER_ID` | `default` | Whose memory this server holds. |
 | `--agent-id ID` | `LLMSLIM_AGENT_ID` | none | Optionally, the agent, so each agent keeps its own memory. |
 | `--budget N` | | `2000` | The default token budget for `recall`. |
+| `--model MODEL` | | none | Count budgets the way this model's family counts, such as `claude-sonnet-4-5` or `gpt-4o`. Without it, tokens are counted with tiktoken's `cl100k_base`, which counts fewer tokens than Claude does. |
 | `--transport stdio\|http` | | `stdio` | How clients reach the server. The HTTP options are under [Share one memory across machines](#share-one-memory-across-machines). |
 
 An empty or blank id counts as not given, and the server doesn't start without a user or an agent id.

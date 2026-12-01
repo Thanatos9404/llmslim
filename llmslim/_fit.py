@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Union
 
 from ._json_output import _shortener
 from .core import compress
-from .tokens import count_tokens
+from .tokens import TokenCounter, _with_token_counter, count_tokens
 
 _FIT_PASSES = 4
 _FIT_SLACK = 1.02
 
 
-def fit_text(text: str, budget: int, query: Optional[str] = None) -> str:
+@_with_token_counter
+def fit_text(
+    text: str,
+    budget: int,
+    query: Optional[str] = None,
+    *,
+    token_counter: Union[TokenCounter, str, None] = None,
+) -> str:
     """Fit ``text`` to ``budget`` tokens, at most 2% over (``budget * 1.02``), focused on ``query`` when given.
 
     Text that already fits comes back unchanged. Longer text is shortened in one of two ways:
@@ -33,8 +40,12 @@ def fit_text(text: str, budget: int, query: Optional[str] = None) -> str:
 
     Args:
         text: The text to fit: a document, a log, a tool output, JSON.
-        budget: The token budget, as :func:`count_tokens` counts tokens.
+        budget: The token budget, in the tokens ``token_counter`` counts.
         query: Optional question or request. The parts (or the JSON items) related to it are kept first.
+        token_counter: How to count tokens: a model name such as ``"claude-sonnet-4-5"`` (see
+            :func:`llmslim.tokens.token_counter_for`) or a function from text to a number of tokens. Without it,
+            the counter :func:`use_token_counter` made active, else the default count (tiktoken's
+            ``cl100k_base``), which runs low for Claude models. Text and JSON are both counted with it.
 
     Returns:
         ``text`` itself when it fits, else a shorter text of at most ``budget * 1.02`` tokens.

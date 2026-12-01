@@ -83,7 +83,13 @@ from .rewrite import (
 )
 from .runtime import ContextRuntime, ContextTrace, ModelInput, PreparedContext, RuntimeSession
 from .self_hosted import TransformersKVSession
-from .tokens import count_tokens, count_tokens_batch
+from .tokens import (
+    TokenCounter,
+    count_tokens,
+    count_tokens_batch,
+    token_counter_for,
+    use_token_counter,
+)
 
 if TYPE_CHECKING:
     from ._fit import fit_text
@@ -138,6 +144,9 @@ __all__ = [
     "MODEL_PRICING",
     "count_tokens",
     "count_tokens_batch",
+    "token_counter_for",
+    "use_token_counter",
+    "TokenCounter",
     "BaseRewriteProvider",
     "CallableProvider",
     "RewriteRequest",

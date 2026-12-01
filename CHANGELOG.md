@@ -38,7 +38,8 @@ do, every name that left an `__all__` and where to import it from now, and how t
 - **`fit` stays within about 2% of its budget for any text,** and cuts text that compression can't shrink that far.
 - **Token counts for Claude.** Nothing changes until a model is named, with three exceptions:
   `count_tokens(text, model=...)` now uses the name it used to ignore, `llmslim wrap claude` and `llmslim proxy`
-  count tool output in Claude's tokens (so they shorten output from roughly 2.3 KB, not 4.4 KB), and the chat
+  count tool output in Claude's tokens (their defaults are doubled, so they cut where they did; a `--min-tokens`
+  or `--min-keep` of your own now means Claude's tokens), and the chat
   endpoint counts its memory budget in Claude's tokens for a Claude model. With a Claude model named, a budget holds
   about half the text (see Fixed).
 
@@ -385,18 +386,22 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
     tokens for a character outside ASCII, by its length in UTF-8. It is never below UTF-8 bytes / 2.1, the ratio
     that did not count low in 731 checks against Anthropic's token counting endpoint (`claude-haiku-5-5`, chat
     history and task logs in English), and it needs no tokenizer and no network. Digits and punctuation count
-    in full because bytes / 2.1 alone ran low on logs full of numbers, and came out below even tiktoken's count
-    on dense JSON, code and emoji.
+    in full because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count
+    on dense JSON, code and emoji. The estimate as it is was checked against real Claude token counts, tool
+    output included, and never counted low in those checks.
   - It is an estimate, not a bound: it was not measured on source code, on text outside the Latin alphabet or
-    on other Claude models, and long random strings (base64, keys) can still count low. It runs roughly a third
-    over the real count on English chat, so a budget holds about half the text it held with the default count.
+    on other Claude models, and long random strings (base64, keys) can still count low. It runs high on
+    ordinary English text, on purpose, so a budget holds about half the text it held with the default count.
     The tests check its floor, its ceiling of one token per byte, that adding text never lowers it, and that it
     is never below tiktoken's count on a fixed sample of prose, code, JSON, logs, twelve scripts and emoji. They
     do not call Anthropic.
-  - `llmslim wrap claude` and `llmslim proxy` now count this way, since their traffic is Claude's: their
-    thresholds are in Claude's tokens, so with the same defaults they shorten output from roughly 2.3 KB where it
-    took roughly 4.4 KB (`--min-tokens 2900 --min-keep 1900` is close to the old cut-off). The proxy's benchmark
-    was run with the old count and has not been run again.
+  - `llmslim wrap claude` and `llmslim proxy` now count this way, since their traffic is Claude's. The same text
+    counts about twice as much, so their defaults are doubled to cut where 0.12 did: `--min-tokens` 3000 (was
+    1500) and `--min-keep` 2000 (was 1000), on `Policy` too. On 16 samples of tool output, text of 1,500
+    `cl100k_base` tokens came to 2,998 estimated tokens at the median, and text of 1,000 to 2,032. The proxy
+    shortens the same output it did, so the published Claude Code benchmark still describes the default. A
+    threshold you set yourself is now in Claude's tokens, and the notes and `llmslim proxy stats` show about
+    twice the numbers for the same text.
   - The chat endpoint of `llmslim serve` counts its memory budget in Claude's tokens when the request's `model`
     is a Claude model.
   - The docs no longer call the default count a close match for Claude. `docs/UPGRADING.md` covers what changes.

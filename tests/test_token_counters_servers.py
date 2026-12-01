@@ -343,14 +343,22 @@ def test_the_proxy_counts_tool_output_as_claude_does():
     assert report.tokens_after == _claude_estimate(text)
     assert f"from {_claude_estimate(log):,} to about" in text
 
-    # Output under 1,500 tokens the default way, and over it as Claude counts, is now shortened.
+    # The default thresholds are 0.12's cut-off in Claude's tokens: what 0.12 left alone is left alone, and what
+    # it shortened is shortened. (Sizes well clear of the cut-off; right at it the two counts can disagree.)
+    assert (Policy().min_tokens, Policy().min_keep) == (3000, 2000)
+    as_0_12 = Policy(min_tokens=1500, min_keep=1000, token_counter=count_tokens)
+    for lines, shortened in ((40, 0), (100, 0), (160, 1), (250, 1), (400, 1)):
+        output = _log(lines)
+        assert rewrite_request(_request(output), _Blocks())[1].compressed == shortened, lines
+        assert rewrite_request(_request(output), _Blocks(), as_0_12)[1].compressed == shortened, (
+            lines
+        )
+    # The thresholds are in the counter's tokens: 0.12's numbers, counted as Claude counts, cut sooner.
     between = _log(100)
-    assert count_tokens(between) <= 1500 < _claude_estimate(between)
-    assert rewrite_request(_request(between), _Blocks())[1].compressed == 1
-    # The default count is still there for a caller who wants the thresholds of 0.12.
-    as_before = Policy(token_counter=count_tokens)
-    assert rewrite_request(_request(between), _Blocks(), as_before)[1].compressed == 0
-    body, report = rewrite_request(_request(log), _Blocks(), as_before)
+    assert count_tokens(between) <= 1500 < _claude_estimate(between) <= 3000
+    sooner = Policy(min_tokens=1500, min_keep=1000)
+    assert rewrite_request(_request(between), _Blocks(), sooner)[1].compressed == 1
+    body, report = rewrite_request(_request(log), _Blocks(), as_0_12)
     assert report.tokens_before == count_tokens(log)
     assert report.tokens_after == count_tokens(body["messages"][-1]["content"][0]["content"])
     # A counter that cannot count is refused when the policy is made, not on every request.

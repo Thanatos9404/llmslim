@@ -38,7 +38,7 @@ These commands work once 1.0.0rc1 is on PyPI. Until then, the main branch is wha
 | reaches a keyless `llmslim serve` or `llmslim proxy` by a name other than this machine's | it answers 403 | [Keyless servers answer only to this machine](#keyless-servers-answer-only-to-this-machine) |
 | handles errors from `llmslim serve` | a database outage is a 503, other failures a JSON 500 | [Errors from the servers](#errors-from-the-servers) |
 | stores more than 1,000 messages in one `POST /v1/memories` | it answers 400 and stores nothing | [Errors from the servers](#errors-from-the-servers) |
-| runs Claude Code through `llmslim wrap claude` or `llmslim proxy` | tool output is counted in Claude's tokens, so shorter output is shortened | [Token counts for Claude](#token-counts-for-claude) |
+| runs Claude Code through `llmslim wrap claude` or `llmslim proxy` | tool output is counted in Claude's tokens and the default thresholds are doubled, so the same output is shortened; `--min-tokens` and `--min-keep` you set yourself now mean Claude's tokens | [Token counts for Claude](#token-counts-for-claude) |
 | sends LLMSlim's output to a Claude model | nothing changes until you name the model; then a budget holds less text | [Token counts for Claude](#token-counts-for-claude) |
 | sends a Claude model name through the chat endpoint of `llmslim serve` | the memory budget is counted in Claude's tokens | [Token counts for Claude](#token-counts-for-claude) |
 | passes `model=` to `count_tokens` | the name now chooses the counter; 0.12 ignored it | [Token counts for Claude](#token-counts-for-claude) |
@@ -261,11 +261,14 @@ prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-fo
   later, the `o` series, `chatgpt-*`, `codex*` and `gpt-oss` get tiktoken's `o200k_base` (a slightly different
   number). Any other name, `gpt-4`, `gpt-3.5` and Gemini included, counts as before. Drop the argument to keep the
   old number.
-- **`llmslim wrap claude` and `llmslim proxy` count as Claude does.** `--min-tokens 1500` and `--min-keep 1000`
-  keep their numbers, but a test or build log counts about 1.9 times what it did, so output from roughly 2.3 KB is
-  shortened where it took roughly 4.4 KB, and the notes and `llmslim proxy stats` show larger numbers.
-  `--min-tokens 2900 --min-keep 1900` is close to the old cut-off. The proxy's benchmark was run with the old
-  count and has not been run again ([PROXY.md](PROXY.md#how-tokens-are-counted)).
+- **`llmslim wrap claude` and `llmslim proxy` count as Claude does, and cut where they did.** The same text
+  counts about twice as much, so the defaults are doubled to keep the cut-off of 0.12: `--min-tokens` is 3000
+  (it was 1500) and `--min-keep` is 2000 (it was 1000). The proxy shortens the same output it did, and the
+  published Claude Code benchmark still describes the default. Two things do change:
+  - a `--min-tokens` or `--min-keep` you pass yourself, or a `Policy(min_tokens=..., min_keep=...)` in Python, is
+    now in Claude's tokens: double the number to keep the cut-off you had;
+  - the notes at the top of a shortened output and `llmslim proxy stats` show about twice the numbers for the
+    same text ([PROXY.md](PROXY.md#how-tokens-are-counted)).
 - **The chat endpoint of `llmslim serve` counts its memory budget in Claude's tokens** when the request's `model`
   is a Claude model. For a Claude model reached through an OpenAI-compatible gateway, `--memory-budget 1000` now
   adds less recalled text. Other models are counted as before.
@@ -273,8 +276,8 @@ prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-fo
 **What changes when you name the model** (`token_counter="claude-sonnet-4-5"` in Python, `--model` on
 `llmslim serve` and `llmslim mcp`, `"model"` in a search or fit request or a `recall` or `fit_context` call):
 
-- **A budget holds fewer characters.** The Claude count is an estimate made to run high: on English chat it is
-  roughly a third over the real count, and about 1.9 times the `cl100k_base` count. A search with `budget=2000`
+- **A budget holds fewer characters.** The Claude count is an estimate that runs high on ordinary English text,
+  on purpose, so that a budget is not exceeded: about 1.9 times the `cl100k_base` count. A search with `budget=2000`
   returns about half the text it returned in 0.12, and that text is within 2,000 of Claude's tokens where the old
   one was not. Raise the budget if you had sized it by trial against the old count.
 - **Token numbers are in that counter's tokens:** `context.tokens`, `context.history_tokens`,

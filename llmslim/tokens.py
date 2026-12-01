@@ -17,10 +17,11 @@ Pass ``model=`` to count the way a model family does (:func:`token_counter_for` 
   counts 1, 2 or 4 tokens by its length in UTF-8. The total is never below UTF-8 bytes / 2.1, the ratio that did
   not count low in 731 checks against Anthropic's token counting endpoint for ``claude-haiku-5-5`` (chat history
   and task logs in English), and never above the number of bytes. Digits and punctuation count in full because
-  bytes / 2.1 alone ran low on logs full of numbers, and came out below even tiktoken's count on dense JSON, code
-  and emoji. It is an estimate, not a bound: it was not measured on source code, on text outside the Latin
-  alphabet or on other Claude models, and long random strings (base64, keys) can still count low. On English chat
-  it runs roughly a third over the real count, so a budget holds fewer real tokens than its number. Pass your own
+  they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON, code
+  and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and never
+  counted low in those checks. It is an estimate, not a bound: it was not measured on source code, on text outside the Latin
+  alphabet or on other Claude models, and long random strings (base64, keys) can still count low. It runs high
+  on ordinary English text, on purpose, so a budget holds fewer real tokens than its number. Pass your own
   counter where the exact number matters.
 - **Every other model**, Gemini and the older OpenAI models included (``gpt-4``, ``gpt-3.5``): the default count.
 

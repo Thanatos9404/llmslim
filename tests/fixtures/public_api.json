@@ -4005,7 +4005,7 @@
             "token_counter": "attribute: Union[TokenCounter, str]",
             "tools": "attribute: FrozenSet[str]"
           },
-          "signature": "(min_tokens: int = 1500, keep_ratio: float = 0.35, min_keep: int = 1000, tools: FrozenSet[str] = frozenset({'Bash', 'Glob', 'Grep', 'Monitor', 'PowerShell', 'WebFetch', 'WebSearch'}), mcp: bool = False, never: FrozenSet[str] = frozenset(), compress_json: bool = False, token_counter: Union[TokenCounter, str] = 'claude') -> None",
+          "signature": "(min_tokens: int = 3000, keep_ratio: float = 0.35, min_keep: int = 2000, tools: FrozenSet[str] = frozenset({'Bash', 'Glob', 'Grep', 'Monitor', 'PowerShell', 'WebFetch', 'WebSearch'}), mcp: bool = False, never: FrozenSet[str] = frozenset(), compress_json: bool = False, token_counter: Union[TokenCounter, str] = 'claude') -> None",
           "status": "experimental"
         },
         "ProxyStore": {

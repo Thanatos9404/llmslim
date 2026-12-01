@@ -27,9 +27,9 @@ Code's traffic, which change without notice (see [API_STABILITY.md](API_STABILIT
 ## What it changes, and what it never touches
 
 - **Compressed:** output from `Bash`, `PowerShell`, `Grep`, `Glob`, `WebFetch`, `WebSearch` and `Monitor` when it is
-  longer than 1,500 tokens ([Claude's tokens, estimated](#how-tokens-are-counted)). MCP tools are opt-in, because some return live state the agent acts on, such as a browser
+  longer than 3,000 tokens ([Claude's tokens, estimated](#how-tokens-are-counted): about 5 KB of a log). MCP tools are opt-in, because some return live state the agent acts on, such as a browser
   snapshot whose element refs it clicks. Add data tools one by one (`--tool mcp__github__list_issues`), or all of
-  them (`--mcp`). Each output is cut to at most about 35% of its tokens (or 1,000 tokens, if that is larger), and
+  them (`--mcp`). Each output is cut to at most about 35% of its tokens (or 2,000 tokens, if that is larger), and
   collapsing repeated lines often takes it further: in our benchmark, shortened shell output kept 5% to 53% of its
   tokens (median 21%).
   - LLMSlim's line-aware selection puts lines that look like errors, failures, warnings and tracebacks first, then
@@ -72,17 +72,20 @@ The proxy counts tokens with [LLMSlim's Claude estimate](../README.md#5-token-bu
 made to count high rather than low. So `--min-tokens`, `--min-keep`, the numbers in the note at the top of a
 shortened output and `llmslim proxy stats` are all in Claude's tokens, estimated.
 
-- **This changed after 0.12,** which counted with tiktoken's `cl100k_base`. Claude counts more tokens for the same
-  text, and the estimate runs high on top of that: a test or build log counts about 1.9 times what it did. With the
-  same defaults, such output is now shortened from roughly 2.3 KB, where it took roughly 4.4 KB before, and at least
-  1,000 estimated tokens (roughly 1.6 KB) are kept. `--min-tokens 2900 --min-keep 1900` is close to the old cut-off.
-  Savings that `llmslim proxy stats` recorded before the upgrade stay in the old count, so a total across the
-  upgrade mixes the two.
-- **The measurements on this page were taken with the old count:** the benchmark below, and token numbers such as
-  the 10,545-token log, are `cl100k_base` tokens at the old thresholds. They have not been run again with the new
-  count.
-- In Python, `Policy(token_counter=...)` takes a model name or a function from text to a number of tokens;
-  `Policy(token_counter=llmslim.count_tokens)` counts as 0.12 did.
+- **The cut-off is where it was in 0.12.** 0.12 counted with tiktoken's `cl100k_base` and shortened output over
+  1,500 of those tokens, keeping at least 1,000. Claude counts more tokens for the same text, and the estimate
+  runs high on top of that, so the same text counts about twice as much now. The defaults were raised to match:
+  `--min-tokens 3000` and `--min-keep 2000`. On 16 samples of tool output (test, build and install logs, `git`
+  and `ls` output, tracebacks, a diff, source and Markdown files), text of 1,500 `cl100k_base` tokens came to
+  2,998 estimated tokens at the median (1,965 to 3,535), and text of 1,000 came to 2,032 (1,307 to 2,346). So the
+  proxy shortens the same output it did, give or take the spread between kinds of text: output dense with
+  digits and punctuation is cut a little sooner, plain prose a little later.
+- **The benchmark below still describes the default.** It was run with 0.12's count and thresholds, and its
+  token numbers, such as the 10,545-token log, are `cl100k_base` tokens. The notes at the top of a shortened
+  output and `llmslim proxy stats` now show about twice those numbers for the same text. Savings recorded before
+  the upgrade stay in the old count, so a total across the upgrade mixes the two.
+- In Python, `Policy(token_counter=...)` takes a model name or a function from text to a number of tokens.
+  `Policy(min_tokens=1500, min_keep=1000, token_counter=llmslim.count_tokens)` is exactly what 0.12 did.
 
 ## What it does to a Claude Code bill
 
@@ -139,8 +142,8 @@ All runs used Claude Haiku 5.5 with adaptive thinking, through the Anthropic API
 
 - **Claude Code already handles very long output itself.** Shell output over about 30,000 characters is saved to a
   file (other tools have their own limits), and the model gets the first 2 KB as a preview. The proxy sees only that
-  preview, so it works on output that reaches the model in full: from 1,500 tokens up to about 30 KB, which is roughly
-  7,500 to 12,000 tokens depending on the content. It also works on web results and on MCP results you opt in.
+  preview, so it works on output that reaches the model in full: from the cut-off (about 5 KB of a log) up to about 30 KB,
+  which is roughly 7,500 to 12,000 `cl100k_base` tokens depending on the content. It also works on web results and on MCP results you opt in.
 - **Compressed output is shorter.** The model can rerun a narrower command, but that costs turns. Output of the
   `Read` tool is not compressed unless you add it with `--tool Read`. Use `--never TOOL` to exempt a tool, or
   `--tool TOOL` to add one.
@@ -189,9 +192,9 @@ llmslim proxy stats --days 7 --price-per-mtok 3
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--min-tokens` | 1500 | Leave output at or below this alone. In Claude's tokens, estimated (see [How tokens are counted](#how-tokens-are-counted)). |
+| `--min-tokens` | 3000 | Leave output at or below this alone. In Claude's tokens, estimated: about 1,500 `cl100k_base` tokens, the cut-off of 0.12 (see [How tokens are counted](#how-tokens-are-counted)). |
 | `--keep-ratio` | 0.35 | Fraction of a long output to keep. |
-| `--min-keep` | 1000 | Never shrink output below this. |
+| `--min-keep` | 2000 | Never shrink output below this. Counted the same way: about 1,000 `cl100k_base` tokens. |
 | `--tool` / `--never` | | Add a tool to compress, or exempt one (repeatable). |
 | `--mcp` | off | Also compress every MCP tool's output. |
 | `--db` | `~/.llmslim/proxy.db` | Where decisions and savings are kept (`LLMSLIM_PROXY_DB`). |

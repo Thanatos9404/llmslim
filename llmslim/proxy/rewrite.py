@@ -49,9 +49,11 @@ class Policy:
     """Which tool output is compressed, and how far.
 
     Args:
-        min_tokens: Output at or below this many tokens is left alone.
+        min_tokens: Output at or below this many tokens is left alone. The default, 3000 of Claude's tokens as
+            ``token_counter`` estimates them, is where 0.12 cut: 1,500 tokens of tiktoken's ``cl100k_base``.
         keep_ratio: Fraction of the tokens to keep when output is compressed.
-        min_keep: Never shrink output below this many tokens.
+        min_keep: Never shrink output below this many tokens. The default, 2000, is 0.12's 1,000 ``cl100k_base``
+            tokens.
         tools: Built-in tools whose output may be compressed. Output from any other tool is never touched.
         mcp: Whether every MCP tool's output (``mcp__server__tool``) may be compressed too. Off by default: some MCP
             tools return live state the agent acts on, such as a browser page snapshot whose element refs it clicks.
@@ -63,12 +65,13 @@ class Policy:
             :func:`llmslim.tokens.token_counter_for`). The default, ``"claude"``, is LLMSlim's estimate for Claude
             models, made to count high rather than low: the proxy rewrites Anthropic Messages API requests, and
             tiktoken's ``cl100k_base`` counts well under what Claude does. ``min_tokens`` and ``min_keep`` are in
-            this counter's tokens.
+            this counter's tokens, so give your own numbers when you change it: with
+            ``token_counter=llmslim.count_tokens``, 0.12's were 1500 and 1000.
     """
 
-    min_tokens: int = 1500
+    min_tokens: int = 3000
     keep_ratio: float = 0.35
-    min_keep: int = 1000
+    min_keep: int = 2000
     tools: FrozenSet[str] = COMPRESSIBLE_TOOLS
     mcp: bool = False
     never: FrozenSet[str] = frozenset()

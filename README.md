@@ -651,11 +651,13 @@ made to count high rather than low:
   punctuation mark) counts one token; a character outside ASCII counts 1, 2 or 4 tokens by its length in UTF-8.
 - It is never below UTF-8 bytes / 2.1. That ratio did not count low in 731 checks against Anthropic's token counting
   endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count in full
-  because bytes / 2.1 alone ran low on logs full of numbers.
+  because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON,
+  code and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and
+  never counted low in those checks.
 - It is an estimate, not a bound. It was not measured on source code, on text outside the Latin alphabet or on other
   Claude models, and a long random string (base64, a key) can still count low.
-- It runs high: on English chat roughly a third over the real count. So a budget of 2,000 holds fewer characters
-  than it did, and fewer real tokens than 2,000.
+- It runs high on ordinary English text, on purpose, so that a budget is not exceeded. So a budget of 2,000 holds
+  about half the characters it did, and fewer real tokens than 2,000.
 
 **Your own counter.** Wherever a model name goes, a function from text to a number of tokens goes too, such as the
 tokenizer of an open model:
@@ -693,8 +695,9 @@ pages get paid for again and again, and they add to the context that Claude Code
   stays valid.
 - Output of Claude Code's own `Read`, `Edit` and `Write` tools is never touched. A file printed through the shell
   (`cat`, `head`) counts as shell output.
-- It counts tokens as Claude does, with [LLMSlim's Claude estimate](#5-token-budgets-for-the-model-you-use), so
-  its thresholds are in Claude's tokens ([docs/PROXY.md](docs/PROXY.md#how-tokens-are-counted)).
+- It counts tokens as Claude does, with [LLMSlim's Claude estimate](#5-token-budgets-for-the-model-you-use). Its
+  default thresholds were raised to match, so it shortens the same output it did in 0.12
+  ([docs/PROXY.md](docs/PROXY.md#how-tokens-are-counted)).
 
 `llmslim wrap` and `llmslim proxy` are experimental: they may change in a minor release
 ([API stability](docs/API_STABILITY.md#experimental)).

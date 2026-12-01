@@ -377,8 +377,9 @@ class MemoryContext:
 
     @property
     def compressed(self) -> bool:
-        """True when the history did not fit the budget and LLMSlim selected from it."""
-        return self.history_tokens > self.budget
+        """True when LLMSlim selected from the history: it did not fit the budget, or a relevance floor
+        (``min_relevance``) left part of a history that fits out."""
+        return self.history_tokens > self.budget or self.tokens < self.history_tokens
 
     def __str__(self) -> str:
         return self.text

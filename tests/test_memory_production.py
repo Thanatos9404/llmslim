@@ -54,20 +54,26 @@ def finish(seconds, fn, *args, **kwargs):
 
 
 @pytest.mark.parametrize(
-    "text, query",
+    "text, query, fill",
     [
-        ("A" * 5000, "What did I say about A?"),  # one word far longer than the budget
-        ("B" * 5000 + " tail", "What did I say about tail?"),
-        (CJK * 12, "我喜欢什么"),  # Chinese prose has no spaces: one "word" for a whole-word cut
-        ("https://example.com/" + "a1b2c3d4" * 400, "Which link did I share?"),
+        # One word far longer than the budget. No question shares a word with it, so it is kept only with fill.
+        ("A" * 5000, "What did I say about A?", True),
+        ("B" * 5000 + " tail", "What did I say about tail?", False),
+        (
+            CJK * 12,
+            "我喜欢什么",
+            False,
+        ),  # Chinese prose has no spaces: one "word" for a whole-word cut
+        ("https://example.com/" + "a1b2c3d4" * 400, "Which link did I share?", True),
+        ("https://example.com/" + "a1b2c3d4" * 400, "Which example.com link did I share?", False),
     ],
-    ids=["one-word", "one-word-then-more", "chinese", "url"],
+    ids=["one-word", "one-word-then-more", "chinese", "url", "url-matched"],
 )
 @pytest.mark.parametrize("budget", [30, 50, 100, 150])
 def test_a_turn_whose_first_word_is_longer_than_the_budget_is_cut_between_characters(
-    text, query, budget
+    text, query, fill, budget
 ):
-    memory = Memory(clock=clock)
+    memory = Memory(clock=clock, fill=fill)
     memory.add(text, user_id="u")
     context = finish(10, memory.search, query, user_id="u", budget=budget)
     assert context.compressed
@@ -186,11 +192,15 @@ def test_a_question_in_another_script_is_matched_on_its_letters(fact, question):
 def test_a_question_of_common_words_only_gets_the_most_recent_turns():
     memory = Memory(clock=clock)
     _notes(memory, FILLER_NOTES)
-    context = memory.search("What is it?", user_id="u", budget=60)
+    # Nothing to match on: nothing is returned, unless the budget is to be filled.
+    for question in ("What is it?", "我喜欢什么"):
+        nothing = memory.search(question, user_id="u", budget=60)
+        assert (nothing.text, nothing.turns, nothing.tokens) == ("", (), 0) and nothing.compressed
+    context = memory.search("What is it?", user_id="u", budget=60, fill=True)
     contents = [turn.item.content for turn in context.turns]
     assert contents and contents[-1] == FILLER_NOTES[-1] and FILLER_NOTES[0] not in contents
     # A question in another script that shares nothing with the history: the most recent turns too.
-    assert memory.search("我喜欢什么", user_id="u", budget=60).text == context.text
+    assert memory.search("我喜欢什么", user_id="u", budget=60, fill=True).text == context.text
 
 
 JAPANESE_FACT = "検索サービスは来週ベルリンにも展開する予定です。"
@@ -234,9 +244,11 @@ def test_replies_that_share_no_letters_wait_for_the_user_turn_that_does():
     for budget in (60, 80, 120):
         context = memory.search(JAPANESE_QUESTION, user_id="u", budget=budget)
         assert JAPANESE_FACT in context.text and context.tokens <= budget
-    # Nothing shares a letter with the question: the most recent turns of both pools, as before.
-    contents = [t.item.content for t in memory.search("我喜欢什么", user_id="u", budget=80).turns]
-    assert "Reply 7: noted, thanks for the update." in contents
+    # Nothing shares a letter with the question: nothing by default, and with fill=True the most recent turns of
+    # both pools, as before.
+    assert memory.search("我喜欢什么", user_id="u", budget=80).text == ""
+    filled = memory.search("我喜欢什么", user_id="u", budget=80, fill=True)
+    assert "Reply 7: noted, thanks for the update." in [t.item.content for t in filled.turns]
 
 
 def test_a_long_turn_keeps_the_sentences_that_share_letters_with_the_question():
@@ -667,7 +679,7 @@ def test_budget_and_query_arguments_are_checked():
     assert not huge.compressed and "Pune" in huge.text
 
 
-def test_a_question_of_stop_words_or_another_script_still_fills_the_budget():
+def test_a_question_of_stop_words_or_another_script_fills_the_budget_only_when_asked_to():
     memory = Memory(clock=clock)
     for day in range(20):
         memory.add(
@@ -676,8 +688,10 @@ def test_a_question_of_stop_words_or_another_script_still_fills_the_budget():
             timestamp=T0 + timedelta(days=day),
         )
     for question in ("What is it?", "我喜欢什么", "?!"):
-        context = memory.search(question, user_id="u", budget=80)
+        context = memory.search(question, user_id="u", budget=80, fill=True)
         assert context.compressed and 0 < context.tokens <= 80
+        context = memory.search(question, user_id="u", budget=80)
+        assert context.compressed and context.tokens == 0 and context.text == ""
 
 
 def test_the_context_serialises_with_its_sections():

@@ -179,7 +179,7 @@ server.
 | Tool | What it does | Changes data |
 |---|---|---|
 | `remember(text, role="user", session=None)` | Stores a message word for word and returns its id. | Adds |
-| `recall(query, budget=2000, session=None)` | Returns the stored messages that answer the question, under their dates and whole where they fit, within the budget. | No |
+| `recall(query, budget=2000, session=None)` | Returns the stored messages that answer the question, under their dates and whole where they fit, within the budget. When the stored history is longer than the budget and nothing in it bears on the question, it says so and returns no messages. | No |
 | `list_memories(limit=20, session=None)` | Lists recent messages with their ids, newest first. | No |
 | `forget(memory_id)` | Deletes one message. It can't be undone. | Deletes |
 | `fit_context(text, budget=2000, query=None)` | Shrinks a long text to the budget, keeping what answers the query, in order. | No |
@@ -199,6 +199,8 @@ The tools carry MCP annotations (`readOnlyHint`, `destructiveHint`), so a client
 | `--user-id ID` | `LLMSLIM_USER_ID` | `default` | Whose memory this server holds. |
 | `--agent-id ID` | `LLMSLIM_AGENT_ID` | none | Optionally, the agent, so each agent keeps its own memory. |
 | `--budget N` | | `2000` | The default token budget for `recall`. |
+| `--fill` | | off | Fill the budget of every `recall` with the remaining messages, as in 0.12. By default only messages that bear on the question are returned ([MEMORY.md](MEMORY.md#only-what-bears-on-the-question)). |
+| `--min-relevance SHARE` | | none | A relevance floor from 0 to 1 for `recall`: a message is returned only when it scores at least that share of the best match, and a history that fits the budget is selected from too. Not with `--fill`. |
 | `--transport stdio\|http` | | `stdio` | How clients reach the server. The HTTP options are under [Share one memory across machines](#share-one-memory-across-machines). |
 
 An empty or blank id counts as not given, and the server doesn't start without a user or an agent id.

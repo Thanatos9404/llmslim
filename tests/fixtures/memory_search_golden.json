@@ -31,24 +31,12 @@
   }
  },
  "lookup": {
-  "sha256": "1f0a937c0b48b27c060758bf11398641f789ceb97703bd1fb5a55aabdb879593",
-  "text": "[2026-03-02 (Mon) 09:30] user: Day 0: can you suggest a recipe with lentils and rice for dinner tonight?\nassistant: Day 0: try a simple khichdi with ghee, cumin and a side of pickle.\n\n[2026-04-12 (Sun) 09:30] user: By the way, I moved to 14 Lane 5, Koregaon Park, Pune last month.\nassistant: Thanks, I have noted your new address in Koregaon Park.",
-  "tokens": 114,
+  "sha256": "27ec27784169b0311008be4a702b49607a176d20dc64d928435e831de1b15140",
+  "text": "[2026-04-12 (Sun) 09:30] user: By the way, I moved to 14 Lane 5, Koregaon Park, Pune last month.",
+  "tokens": 39,
   "turns": [
    [
-    "m0001",
-    false
-   ],
-   [
-    "m0002",
-    false
-   ],
-   [
     "m0081",
-    false
-   ],
-   [
-    "m0082",
     false
    ]
   ],
@@ -97,28 +85,16 @@
   }
  },
  "requests": {
-  "sha256": "11b5bdb09e2c3d09f38948dedaf049f085233bf00092b6f0bb05b1d0460ef85d",
-  "text": "Requests the user made earlier:\n- [2026-03-05 (Thu) 09:35] Always include comparative analysis of multiple solution methods when I ask about triangle area.\n\n[2026-03-02 (Mon) 09:30] assistant: Day 0: try a simple khichdi with ghee, cumin and a side of pickle.\n\n[2026-03-05 (Thu) 09:30] user: Day 3: can you suggest a recipe with lentils and rice for dinner tonight?\n[2026-03-05 (Thu) 09:35] user: Always include comparative analysis of multiple solution methods when I ask about triangle area.\nassistant: Understood.\n\n[2026-04-12 (Sun) 09:30] user: By the way, I moved to 14 Lane 5, Koregaon Park, Pune last month.",
-  "tokens": 187,
+  "sha256": "49be7ba4f001c3c6626936b08e4472e022c412d7feb6fcc4baeb8c7bb6c58ff2",
+  "text": "Requests the user made earlier:\n- [2026-03-05 (Thu) 09:35] Always include comparative analysis of multiple solution methods when I ask about triangle area.\n\n[2026-03-05 (Thu) 09:30] user: Day 3: can you suggest a recipe with lentils and rice for dinner tonight?\n[2026-03-05 (Thu) 09:35] user: Always include comparative analysis of multiple solution methods when I ask about triangle area.",
+  "tokens": 104,
   "turns": [
-   [
-    "m0002",
-    false
-   ],
    [
     "m0007",
     false
    ],
    [
     "m0083",
-    false
-   ],
-   [
-    "m0084",
-    false
-   ],
-   [
-    "m0081",
     false
    ]
   ],
@@ -216,18 +192,10 @@
   }
  },
  "conflicts": {
-  "sha256": "bcdd74b0cbc33024a47c4a40c72aca05948c39e7ce9a880f10518a1811480824",
-  "text": "Statements the user made on this that may conflict (in date order):\n- [2026-03-06 (Fri) 09:35] I went skydiving over the Dubai desert with my cousin last spring.\n- [2026-03-14 (Sat) 09:35] I have never gone skydiving, heights scare me too much.\n\n[2026-03-02 (Mon) 09:30] user: Day 0: what should I cook for dinner with lentils and rice?\nassistant: For dinner on day 0, lentils and rice make a great khichdi. Tip 0: rinse the lentils and rice well before cooking dinner. Tip 1: rinse the lentils and rice well before cooking dinner. ...\n\n[2026-03-06 (Fri) 09:30] user: Day 4: what should I cook for dinner with lentils and rice?\n[2026-03-06 (Fri) 09:35] user: I went skydiving over the Dubai desert with my cousin last spring.\nassistant: Wow!\n\n[2026-03-14 (Sat) 09:30] user: Day 12: what should I cook for dinner with lentils and rice?\n[2026-03-14 (Sat) 09:35] user: I have never gone skydiving, heights scare me too much.\nassistant: Understood.",
-  "tokens": 297,
+  "sha256": "160b0209e76e73cdede5e9d3fefd10f2c5bc3e05c6e7ab1ebd4d996c6fa44b69",
+  "text": "Statements the user made on this that may conflict (in date order):\n- [2026-03-06 (Fri) 09:35] I went skydiving over the Dubai desert with my cousin last spring.\n- [2026-03-14 (Sat) 09:35] I have never gone skydiving, heights scare me too much.\n\n[2026-03-06 (Fri) 09:30] user: Day 4: what should I cook for dinner with lentils and rice?\n[2026-03-06 (Fri) 09:35] user: I went skydiving over the Dubai desert with my cousin last spring.\n\n[2026-03-14 (Sat) 09:30] user: Day 12: what should I cook for dinner with lentils and rice?\n[2026-03-14 (Sat) 09:35] user: I have never gone skydiving, heights scare me too much.",
+  "tokens": 204,
   "turns": [
-   [
-    "m0001",
-    false
-   ],
-   [
-    "m0002",
-    true
-   ],
    [
     "m0009",
     false
@@ -237,19 +205,11 @@
     false
    ],
    [
-    "m0042",
-    false
-   ],
-   [
     "m0025",
     false
    ],
    [
     "m0043",
-    false
-   ],
-   [
-    "m0044",
     false
    ]
   ],
@@ -263,14 +223,10 @@
   }
  },
  "conflicts_small": {
-  "sha256": "98d5f2eed30d2bd549ffdcc5c338a8ab18fef08b2b37465a578d9f742b2f2355",
-  "text": "[2026-03-06 (Fri) 09:35] assistant: Wow!\n\n[2026-03-14 (Sat) 09:35] user: I have never gone skydiving, heights scare me too much.",
-  "tokens": 50,
+  "sha256": "056a09738f16a24d6c8a3b8c480ba2245cc57f01291ccebef5456142b9440c2c",
+  "text": "[2026-03-14 (Sat) 09:35] user: I have never gone skydiving, heights scare me too much.",
+  "tokens": 31,
   "turns": [
-   [
-    "m0042",
-    false
-   ],
    [
     "m0043",
     false
@@ -283,18 +239,10 @@
   }
  },
  "moved": {
-  "sha256": "d9221ab44b54dea888e706442c573012e90d2f71925caa9a546ba23ac84b1675",
-  "text": "[2026-03-02 (Mon) 09:30] user: Day 0: what should I cook for dinner with lentils and rice?\nassistant: For dinner on day 0, lentils and rice make a great khichdi. Tip 0: rinse the lentils and rice well before cooking dinner. Tip 1: rinse the lentils and rice well before cooking dinner. Tip 2: rinse the lentils and rice well before cooking dinner. Tip 3: rinse the lentils and rice well before cooking dinner. Tip 4: rinse the lentils and rice well before cooking dinner. Tip 5: rinse the lentils and rice well before cooking dinner. ...\n\n[2026-03-04 (Wed) 09:30] user: Day 2: what should I cook for dinner with lentils and rice?\n[2026-03-04 (Wed) 09:35] user: I live in Delhi, near Lodhi Garden.\nassistant: Lovely area.\n\n[2026-03-16 (Mon) 09:30] user: Day 14: what should I cook for dinner with lentils and rice?\n[2026-03-16 (Mon) 09:35] user: I moved to Pune last month, so I no longer live in Delhi.\nassistant: Noted.",
-  "tokens": 279,
+  "sha256": "16066d56f67a00415d503e4486929102c94d511a93a261979b6c65a3ff7a8438",
+  "text": "[2026-03-04 (Wed) 09:30] user: Day 2: what should I cook for dinner with lentils and rice?\n[2026-03-04 (Wed) 09:35] user: I live in Delhi, near Lodhi Garden.\n\n[2026-03-16 (Mon) 09:30] user: Day 14: what should I cook for dinner with lentils and rice?\n[2026-03-16 (Mon) 09:35] user: I moved to Pune last month, so I no longer live in Delhi.",
+  "tokens": 125,
   "turns": [
-   [
-    "m0001",
-    false
-   ],
-   [
-    "m0002",
-    true
-   ],
    [
     "m0005",
     false
@@ -304,19 +252,11 @@
     false
    ],
    [
-    "m0034",
-    false
-   ],
-   [
     "m0029",
     false
    ],
    [
     "m0035",
-    false
-   ],
-   [
-    "m0036",
     false
    ]
   ],
@@ -327,9 +267,9 @@
   }
  },
  "moved_lookup": {
-  "sha256": "cd7ee8133c2a4cea427a29c63f4f37b0502be9f492f8657ae0bea07c8fa1cc31",
-  "text": "[2026-03-04 (Wed) 09:30] user: Day 2: what should I cook for dinner with lentils and rice?\n[2026-03-04 (Wed) 09:35] user: I live in Delhi, near Lodhi Garden.\nassistant: Lovely area.\n\n[2026-03-16 (Mon) 09:35] user: I moved to Pune last month, so I no longer live in Delhi.\nassistant: Noted.",
-  "tokens": 102,
+  "sha256": "96d9f5536c4bc7d11f9218b3f255fee6ba61dea4d655d16e155d1c61729f98b8",
+  "text": "[2026-03-04 (Wed) 09:30] user: Day 2: what should I cook for dinner with lentils and rice?\n[2026-03-04 (Wed) 09:35] user: I live in Delhi, near Lodhi Garden.\n\n[2026-03-16 (Mon) 09:35] user: I moved to Pune last month, so I no longer live in Delhi.",
+  "tokens": 92,
   "turns": [
    [
     "m0005",
@@ -340,15 +280,7 @@
     false
    ],
    [
-    "m0034",
-    false
-   ],
-   [
     "m0035",
-    false
-   ],
-   [
-    "m0036",
     false
    ]
   ],
@@ -955,13 +887,13 @@
   }
  },
  "russian": {
-  "sha256": "ec5b52936c49cff6297e9736bd00ebb27f87d47f1b9e6970cd87ca8b4fccd2d1",
-  "text": "[2026-03-02 (Mon) 09:30] user: 第0天：今天天气很好，我们去公园散步了。",
-  "tokens": 40,
+  "sha256": "ef0d2d20b125413fb23f7849bcabd4b103a8bb141634464a0ccf561911b56856",
+  "text": "[2026-03-16 (Mon) 09:30] user: Я живу в Москве, но мой кот ...",
+  "tokens": 36,
   "turns": [
    [
-    "m0001",
-    false
+    "m0027",
+    true
    ]
   ],
   "sections": {
@@ -971,16 +903,12 @@
   }
  },
  "huge_user": {
-  "sha256": "2394a56bd11e5f64898b72d64890173605e7b3ceb9accd3139f6855ba1a05fec",
-  "text": "[2026-03-02 (Mon) 09:30] user: On trip 0 we drove to a new town and stayed in a small hotel by the river. On trip 1 we drove to a new town and stayed in a small hotel by the river. On trip 2 we drove to a new town and stayed in a small hotel by the river. On trip 3 we drove to a new town and stayed in a small hotel by the river. ... My locker code at the gym is 4417. ...\nassistant: ... 59. Set option 59 in the config file and restart.\n```toml\n[cache]\nsize = 512\nttl = 60\n```\n...",
-  "tokens": 147,
+  "sha256": "ccb6f0f74bcb865a1f339188eee1951c54f1336962f0adcae7feb8ed0aacd81a",
+  "text": "[2026-03-02 (Mon) 09:30] user: On trip 0 we drove to a new town and stayed in a small hotel by the river. On trip 1 we drove to a new town and stayed in a small hotel by the river. On trip 2 we drove to a new town and stayed in a small hotel by the river. On trip 3 we drove to a new town and stayed in a small hotel by the river. ... My locker code at the gym is 4417. ...",
+  "tokens": 110,
   "turns": [
    [
     "m0001",
-    true
-   ],
-   [
-    "m0002",
     true
    ]
   ],
@@ -991,9 +919,9 @@
   }
  },
  "huge_reply": {
-  "sha256": "5ca5cb0738f186213139fbf0f04aa6d5f1882eca1181a582f936d59c23777411",
-  "text": "[2026-03-02 (Mon) 09:30] assistant: To configure the cache, edit cache.toml. 0. Set option 0 in the config file and restart. 1. Set option 1 in the config file and restart. 2. Set option 2 in the config file and restart. ... 59. Set option 59 in the config file and restart.\n```toml\n[cache]\nsize = 512\nttl = 60\n```\n...\n| key27 | 27 |\n| key28 | 28 |\n| key29 | 29 |\nThe cache warms up in about a minute.",
-  "tokens": 135,
+  "sha256": "b05816f447935c2015cec1184218f311e79f01ab4320157d5a58e449512102e3",
+  "text": "[2026-03-02 (Mon) 09:30] assistant: To configure the cache, edit cache.toml. 0. Set option 0 in the config file and restart. 1. Set option 1 in the config file and restart. 2. Set option 2 in the config file and restart. ... 59. Set option 59 in the config file and restart.\n```toml\n[cache]\nsize = 512\nttl = 60\n```\n... The cache warms up in about a minute.",
+  "tokens": 114,
   "turns": [
    [
     "m0002",
@@ -1018,14 +946,10 @@
   }
  },
  "duplicates": {
-  "sha256": "e0957c03c564fd3256b7c6e4aa28e540dbfabca8e4cc3ae5bf9b3115f17073b5",
-  "text": "[2026-03-02 (Mon) 09:30] user: Note 0: the plants on the balcony need water.\n\n[2026-03-13 (Fri) 09:30] user: I live in Pune, in Koregaon Park.",
-  "tokens": 57,
+  "sha256": "a52dec1e301baffe017fd490a195daeba745c51fceabd6cb35b0df46834315fa",
+  "text": "[2026-03-13 (Fri) 09:30] user: I live in Pune, in Koregaon Park.",
+  "tokens": 28,
   "turns": [
-   [
-    "m0001",
-    false
-   ],
    [
     "m0011",
     false
@@ -1054,14 +978,10 @@
   }
  },
  "window": {
-  "sha256": "345a8b2bfcaf339079876235bcd96b76616e2944a4b63ce3a439c9f0d07de484",
-  "text": "[2026-03-05 (Thu) 09:30] assistant: Got it.\n\n[2026-03-07 (Sat) 09:30] user: Day 5: the meeting room for project 5 is room 105.",
-  "tokens": 53,
+  "sha256": "37f6d103f7e73ccd75ab5bc0e311b8b9c2764547fc89bb822d740aed56df348c",
+  "text": "[2026-03-07 (Sat) 09:30] user: Day 5: the meeting room for project 5 is room 105.",
+  "tokens": 33,
   "turns": [
-   [
-    "m0008",
-    false
-   ],
    [
     "m0011",
     false
@@ -1102,16 +1022,12 @@
   }
  },
  "people": {
-  "sha256": "3b80362655af223a3a447513eb8bccdcd71926abcc3816dd93db525791713f01",
-  "text": "[2026-03-02 (Mon) 09:30] user: Day 0: my favourite colour is still green.\nassistant: Green it is.\n\n[2026-03-10 (Tue) 09:30] user: My favourite colour is now teal.",
-  "tokens": 58,
+  "sha256": "8937fe64326bec4bbbc186aa4a002d0fdf9ec1e560c699f1a974856ffb1ab6fa",
+  "text": "[2026-03-02 (Mon) 09:30] user: Day 0: my favourite colour is still green.\n\n[2026-03-10 (Tue) 09:30] user: My favourite colour is now teal.",
+  "tokens": 52,
   "turns": [
    [
     "m0001",
-    false
-   ],
-   [
-    "m0002",
     false
    ],
    [

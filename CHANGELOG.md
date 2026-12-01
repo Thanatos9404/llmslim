@@ -16,8 +16,12 @@ do, every name that left an `__all__` and where to import it from now, and how t
   `mongodb`, `semantic`, `transformers-cache`, `llamaindex` and `gptme` extras have security fixes only for Python
   3.11 and newer (`SECURITY.md`).
 - **`Memory.search` shows a session's date once:** `date_format` defaults to `None`. `date_format="%Y-%m-%d"` gives
-  the 0.12 labels back. The turns it selects can still differ from 0.12's, because search now fills its budget (see
-  Fixed).
+  the 0.12 labels back. The turns it selects can still differ from 0.12's, because search now charges each kept turn
+  exactly, so more turns fit (see Fixed).
+- **`Memory.search` returns only what bears on the question.** It no longer tops the budget up with turns that share
+  nothing with the question, so a context can be shorter than its budget, and empty for a question that matches
+  nothing. `fill=True` gives the 0.12 behaviour back (`"fill": true` over HTTP, `--fill` on `llmslim serve` and
+  `llmslim mcp`). A history that fits the budget is still returned whole (see Changed).
 - **Smaller `__all__` lists.** Helpers and constants of `llmslim.server`, `llmslim.integrations.web_search` and the
   Sarvam modules are internal, and a star import from `llmslim.mcp` or `llmslim.integrations.openai_agents` brings
   only their own names. Every name still imports where it did; four Sarvam constants imported from
@@ -220,6 +224,63 @@ do, every name that left an `__all__` and where to import it from now, and how t
   lists field for field against what the server sent. Not on npm yet, as above.
 
 ### Changed
+- **`Memory.search` keeps only what bears on the question: new `fill`, `min_relevance` and `shares` options.** When a
+  history does not fit the budget, search took the turns that matched the question and then topped the budget up
+  with every turn that was left, the ones with a score of zero included, oldest first. An off-topic question got a
+  full block of unrelated conversation, and anything private in it went into the prompt.
+  - **`fill`** (default `False`): a turn or reply window is kept only when it bears on the question: it shares a
+    word with it (a pair of letters, for a question with no Latin-script word), it is in a session where another
+    turn does, it shares a word with the best matches, or it is the user's later statement on the subject of the
+    best match. With a scorer, the candidates it read count too. The rest of the budget stays unused. A question
+    that matches nothing, or has nothing to match on ("And then?"), gets an empty context; 0.12 returned the most
+    recent turns for the second kind. `fill=True` fills the budget as before: on the 30 pinned search cases it gives
+    byte-for-byte the output search gave before the option existed.
+  - **`min_relevance`** (default `None`, or a number from 0 to 1): a turn is kept only when its score is at least
+    that share of the best match's in its pool. With it set, 0 included, a history that fits the budget is selected
+    from too, so a question that matches nothing gets an empty context however little is stored (a summary question
+    still gets a short history whole). `fill=True` with a `min_relevance` is a `ValueError`.
+  - **`shares`** (default `None`, which is `{"user": 0.55}`, as before): how the budget is shared between roles, as
+    `{role: share}`. `"user"` sets the share reserved for user turns. Naming another role (`"assistant"`,
+    `"system"`, `"tool"`) ranks its turns in a pool of their own with that share reserved, so an agent's task log
+    stored as `tool` turns is not crowded out by long replies: `shares={"user": 0.4, "tool": 0.3}`. Shares add up to
+    at most 1; an unknown role or a larger sum is a `ValueError`.
+  - **Where.** All three are options of `Memory(...)` and of `Memory.search(...)` for one call. `llmslim serve` takes
+    `fill`, `min_relevance` and `shares` on `POST /v1/memories/search` (a wrong type or value is a 400), and
+    `llmslim serve` and `llmslim mcp` take `--fill` and `--min-relevance` for their defaults. The MCP tools are
+    unchanged; `recall` now says "No stored message matches the question within the N-token budget" when it returns
+    nothing.
+  - **Explanations.** `explain=True` gives two new reasons for a dropped turn, `no_match` and `below_min_relevance`,
+    and names a pool that `shares` created after its role.
+  - **`MemoryContext.compressed`** is also true when a `min_relevance` left part of a history that fits out.
+  - **Not affected:** a history that fits the budget with no `min_relevance` (returned whole, as before), summaries
+    (`coverage`), and the requests, preferences and conflicts sections.
+  - **Measured** on development data, with no model in the loop, as the share of questions whose labelled evidence
+    is all in the context, at 2,500 and 10,000 tokens. Before (which `fill=True` reproduces byte for byte, all
+    1,076 contexts): LongMemEval-S 90.6% and 95.8%, LoCoMo 80.0% and 94.3%. Now: LongMemEval-S 90.9% and 95.8% (+0.3,
+    95% interval -0.6 to +1.3, and +0.0, -1.0 to +1.0), LoCoMo 80.0% and 93.9% (+0.0, -1.7 to +1.7, and -0.4, -1.3
+    to +0.0: one question lost at 10,000). Leaving out the zero-score turns changed none of these figures; the
+    differences come from the contraction change below. A numeric floor does cost recall, which is why there is none
+    by default: `min_relevance=0.1` gives 90.6% and 94.8% on LongMemEval-S and 79.1% and 90.4% on LoCoMo (-3.9 at
+    10,000, -7.0 to -1.7), and 0.2 gives 90.3%, 92.9%, 76.5% and 82.2%.
+  - **What it does not do.** The test is shared words, not whether a turn answers. On these long histories nearly
+    every turn shares a word with a question or sits in a session that does, so the contexts still used 99% of
+    their budget on the benchmark questions. Asked a question from another person's history, a 115,000-token
+    LongMemEval history still returned 99% of the budget (it returned nothing for 2 of 320 such questions), and a
+    20,000-token LoCoMo conversation 83% of 2,500 tokens and 60% of 10,000 (100% before). With `min_relevance=0.3`
+    the LoCoMo figures are 35% and 9%. It is not a privacy filter.
+  - The pinned search outputs (`tests/fixtures/memory_search_golden.json`) are regenerated: 12 of the 30 cases
+    return fewer turns. The 0.12-label hashes are unchanged and are now checked with `fill=True`. The public API
+    snapshot and the API reference gain the new parameters and flags.
+- **Contractions are split, so "What's X?" no longer matches every turn that says "What's".** Term extraction
+  (`llmslim.focus`, used by `Memory.search`, by `compress(..., query=...)` and by `fit`) joined the two sides of an
+  apostrophe into one word, so "what's" was a term of its own and not a common word. A question that began with it
+  matched every stored turn that began with it. A word now ends at an apostrophe: "what's" is "what" and "s", "don't"
+  is "don" and "t", all common words that are not matched, and "Caroline's" matches "Caroline". (A typographic
+  apostrophe already split words.) Contractions typed without the apostrophe ("whats", "dont", "im", "thats") are
+  common words too. Question words and auxiliaries were common words already. On the development data above this is
+  what moved the figures: two LongMemEval questions gained their evidence at 2,500 tokens and one lost it, and one
+  LoCoMo question lost it at 10,000. Text that fits its budget is unaffected; which sentences are kept for a query
+  with an apostrophe can change.
 - **The website moved to a private repository; Core is unchanged.** The source of llmslim.app, the `web/` folder,
   now lives in its own private repository, with its history. Nothing in the `llmslim` package, its API or its
   release changes. The API reference the site shows is now `docs/reference/api-reference.json`, a versioned file
@@ -417,7 +478,8 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
   - LongMemEval: no loss, 89.6% to 89.9% and 94.8% to 95.1%.
 
   This changes output content only; the API is unchanged.
-- **`Memory.search` fills its budget.** When a long history is selected from, each kept turn was charged its label
+- **`Memory.search` uses the room it has** (with `fill=True` it fills its budget; see Changed for what is kept by
+  default). When a long history is selected from, each kept turn was charged its label
   and the line break after it as if they stood alone. In the context, a label's closing space joins the next word's
   token (`"user: "` alone is 3 tokens, `"user: Caroline"` is 3 in all), and a line break after a full stop joins it
   (`".\n"` is one token). Each kept turn therefore cost about 2 tokens less than it was charged, and the context came

@@ -6,9 +6,12 @@ the same on every run. The output of each case with ``explain`` off is pinned in
 was first recorded from ``Memory.search`` before it had an ``explain`` argument, again when ``date_format``'s
 default became ``None`` (no date on a later turn of a session whose time was already shown), and again when
 selection began charging each kept turn what it adds to the context, counted in place (``Selection.opening_cost``:
-more turns fit). The output with ``date_format="%Y-%m-%d"``, the labels of 0.12, is pinned too, as one SHA-256 per
-case in ``tests/fixtures/memory_search_golden_date_0_12.json``: it equalled the first recording until that last
-change. If a release changes what search selects on purpose, regenerate both and say so in the CHANGELOG::
+more turns fit), and again when ``fill`` became an option that is off by default (turns that share nothing with the
+question are no longer added). The output with ``date_format="%Y-%m-%d"`` and ``fill=True``, the labels and the
+filled budget of 0.12, is pinned too, as one SHA-256 per case in
+``tests/fixtures/memory_search_golden_date_0_12.json``: it equalled the first recording until selection began
+charging each turn in place, and it did not change when ``fill`` was added, so ``fill=True`` selects what search
+selected before. If a release changes what search selects on purpose, regenerate both and say so in the CHANGELOG::
 
     python -m tests._memory_search_cases
 """
@@ -432,7 +435,7 @@ def write_golden() -> None:
     with builtin_splitter():
         golden = {case[0]: pinned(run(case)) for case in CASES}
         labels_0_12 = {
-            case[0]: pinned(run(case, date_format=DATE_0_12))["sha256"] for case in CASES
+            case[0]: pinned(run(case, date_format=DATE_0_12, fill=True))["sha256"] for case in CASES
         }
     GOLDEN.write_text(json.dumps(golden, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     GOLDEN_DATE_0_12.write_text(

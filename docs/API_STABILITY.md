@@ -37,7 +37,10 @@ From 1.0.0:
 - **output content:** which sentences, turns or documents are kept, scores, token counts, the text `recall`
   returns, and the wording of messages, help text and MCP tool descriptions. A minor release may change output
   content to improve results. A patch release changes it only to fix a bug. Within one release, the same input and
-  options give the same output;
+  options give the same output. The options of `Memory.search` that say what may come back (`fill`,
+  `min_relevance`, `shares`, `coverage` and the three sections) are API: their names, defaults and meaning are
+  stable. Which turns pass under them is output content: how a turn is scored, and what counts as bearing on the
+  question, can improve in a minor release;
 - raising the minimum version of a dependency or of an optional framework (see [Integrations](#integrations));
 - dropping a Python version that has reached its end of life, in a minor release that the CHANGELOG announces.
 

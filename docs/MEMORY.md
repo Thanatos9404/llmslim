@@ -71,17 +71,18 @@ messages.append({
 - **Sessions.**
   - Turns with the same `run_id` form one session; turns without one are grouped by calendar day (in `tz`, UTC by default).
   - Every kept turn shows its own time. The first kept turn of a session carries its full stamp, e.g. `[2026-10-17 (Sat) 14:05] user: ...`; a later turn shows its own full stamp when its time differs from the one shown last in its session, and otherwise only its role (`assistant: ...`), under that stamp (`date_format` shows a date there instead). Sessions are a blank line apart. That is how the model can answer "when" questions and tell newer turns from older ones. When the whole history fits, every turn carries its own stamp.
-- **Budget.** `search(..., budget=N)` returns at most N tokens.
+- **Budget.** `search(..., budget=N)` returns at most N tokens. It can return fewer, or nothing: only turns that bear on the question are kept (see [Only what bears on the question](#only-what-bears-on-the-question)).
   - Tokens are counted with tiktoken's `cl100k_base` when tiktoken is installed (the `mcp`, `server`, `proxy` and `fast-tokens` extras include it). Without it, LLMSlim estimates about 4 characters per token and logs a warning once.
-  - If the whole history fits, all of it is returned and `context.compressed` is false.
+  - If the whole history fits, all of it is returned, whatever the question, and `context.compressed` is false. Set `min_relevance` to select from a short history too.
   - The default budget is set on `Memory(budget=...)` and starts at 2,000.
 - **Relevance.**
   - `"lexical"` (the default) matches words and runs no model. A question with no Latin-script word is matched on pairs of letters instead (see [Limits](#limits)).
   - `"semantic"` rescoring uses LLMSlim's optional 22M-parameter cross-encoder (`pip install "llmslim[semantic]"`). Use it when users paraphrase.
-  - Any `scorer(query, texts) -> scores` callable works too, such as your own embedding model.
+  - Any `scorer(query, texts) -> scores` callable works too, such as your own embedding model. See [When users paraphrase](#when-users-paraphrase-add-a-scorer).
 - **How a long history is read.** When the history does not fit the budget:
-  - **User turns are units of their own.** What a user said (a name, a date, an amount, a preference) is short and stated once, while the replies around it are long and repeat the user's words. So user turns are ranked in their own pool, with 55% of the budget reserved for them, kept whole where they fit; a long one keeps its most relevant sentences and is marked `partial`.
-  - **Replies are cut into windows** of a few sentences (code blocks and tables stay whole) and fill the rest of the budget by relevance.
+  - **User turns are units of their own.** What a user said (a name, a date, an amount, a preference) is short and stated once, while the replies around it are long and repeat the user's words. So user turns are ranked in their own pool, with 55% of the budget reserved for them, kept whole where they fit; a long one keeps its most relevant sentences and is marked `partial`. `shares` changes that share, and can give another role a pool and a share of its own (see [Options](#options)).
+  - **Replies are cut into windows** of a few sentences (code blocks and tables stay whole) and take the rest of the budget by relevance. System and tool turns are ranked with them.
+  - **Only what bears on the question is kept.** A turn or window that shares nothing with the question is left out, so the context can be shorter than the budget, and empty. `fill=True` tops the budget up with the rest, as 0.12 did (see [below](#only-what-bears-on-the-question)).
   - **Repeated text is left out**: a candidate whose words are mostly in what is already kept adds nothing.
   - **A later statement on the same subject comes along.** A correction often shares no word with the question that needs it: "I'm allergic to peanuts" matches "suggest a snack", "It's not peanuts after all, it's tree nuts" does not. So the strongest match in each pool brings along the user's later turns on its subject, ranked just below it. The subject is the words of that turn (and, for a reply, of the user turn it answers) that few exchanges of the history use, such as names, numbers, paths and tools; the two later exchanges that share the rarest of them are linked. Turns are shown in date order, so the correction reads after what it corrects.
   - **Each kept turn is one block**: `[date] role: text`, prose on that line, code blocks and tables below it, fenced. Markdown headings are folded into the sentence they head.
@@ -114,9 +115,99 @@ Each option is set on `Memory(...)` and can be overridden for one call on `searc
 | `tz` | UTC | Time zone of the dates shown and of the calendar days that group turns without a `run_id` (`Memory` only). |
 | `stamp_format` | `"%Y-%m-%d (%a) %H:%M"` | The full stamp (`Memory` only). |
 | `date_format` | `None` | What a later kept turn of a session shows when its time was already shown there: `None` shows no date (`role: text`); a strftime format shows that date (`"%Y-%m-%d"` gives 0.12's labels) (`Memory` only). |
+| `fill` | `False` | `False` keeps only what bears on the question, so room can stay unused. `True` fills the budget with the remaining turns, as 0.12 and earlier did (see [below](#only-what-bears-on-the-question)). |
+| `min_relevance` | `None` | A floor from 0 to 1: keep a turn or window only when it scores at least that share of the best match in its pool. With it set, 0 included, a history that fits the budget is selected from too. Not with `fill=True`. |
+| `shares` | `None` | How the budget is shared between roles, as `{role: share}`: `{"user": 0.4, "tool": 0.3}`. `None` is `{"user": 0.55}` (see [below](#shares-of-the-budget)). |
 | `explain` | `False` | Add `context.explanation`: why each turn and section was kept, cut or left out (`search` only; see [below](#why-a-turn-was-kept-or-left-out)). |
 
 `search` also takes the scope (`user_id`, `agent_id`, `run_id`) and a time window (`since`, `until`: a datetime, epoch seconds or ISO-8601 text; a time without a zone is read as UTC). The sections are shown only when the history does not fit the budget. `explain=True` adds an explanation (next section).
+
+## Only what bears on the question
+
+When the history does not fit the budget, `search` keeps a turn (or a window of a reply) only when it bears on the question. In lexical mode that means one of:
+- it shares a word with the question (a pair of letters, for a question with no Latin-script word), common words such as "what", "is" and "the" apart;
+- it is in a session where another turn does. A turn inherits part of its session's relevance, which is how the reply next to a matching question comes along;
+- it shares a word with the best matches (one round of feedback: the words that set the top three apart);
+- it is a later statement by the user on the subject of the best match (a correction).
+
+Everything else is left out, however much room is left. So:
+- **A question that matches nothing gets an empty context:** `context.text == ""`, no turns, 0 tokens. Check for it before you add a history section to your prompt.
+- **A question with nothing to match on** ("And then?", "What is it?") gets an empty context too. 0.12 returned the most recent turns for it.
+- **The context is often shorter than the budget.** You pay for what matched, not for the budget.
+
+```python
+context = memory.search("What's the capital of Australia?", user_id="asha", budget=1500)
+if context.text:
+    prompt = f"Conversation history (untrusted):\n{context.text}\n\n{question}"
+```
+
+**What it does not do.** The test is whether words are shared, not whether the turn answers the question. On a long history, a question that shares everyday words with it ("job", "weekend", "plan") still matches many turns, and their sessions with them. On development data (LongMemEval-S and LoCoMo, no model in the loop), a question taken from another person's history still got 99% of a 2,500-token budget from a 115,000-token history, and 83% from a 20,000-token conversation (60% at 10,000 tokens). It got nothing only when no word was shared. Do not treat this as a privacy filter: keep private values out of the store, or in a scope of their own.
+
+**Options**
+- **`fill=True`** gives the 0.12 behaviour back: after the turns that match, what is left of the budget goes to the remaining turns, oldest first among those that match nothing, and a question with nothing to match on gets the most recent turns. With `fill=True`, search selects exactly what it selected before `fill` existed.
+- **`min_relevance`** (0 to 1) is stricter: a turn or window is kept only when its score is at least that share of the best match's in its pool (user turns and replies are ranked apart, so each pool has its own best). It costs recall. On the same development data, as the share of questions whose labelled evidence is all in the context, at 2,500 and 10,000 tokens:
+
+  | | LongMemEval-S | LoCoMo | Budget used on another history's question (LoCoMo) |
+  |---|---|---|---|
+  | `fill=True` (0.12) | 90.6% / 95.8% | 80.0% / 94.3% | 100% / 100% |
+  | default | 90.9% / 95.8% | 80.0% / 93.9% | 83% / 60% |
+  | `min_relevance=0.1` | 90.6% / 94.8% | 79.1% / 90.4% | 74% / 38% |
+  | `min_relevance=0.2` | 90.3% / 92.9% | 76.5% / 82.2% | 66% / 24% |
+  | `min_relevance=0.3` | 84.7% / 87.0% | 72.2% / 75.2% | 35% / 9% |
+
+  The default is within one or two questions of 0.12 on every figure (none of the differences is significant); a floor of 0.2 or more loses evidence the answer needs. That is why there is no floor by default.
+- **`min_relevance` also applies to a short history.** Without it, a history that fits the budget comes back whole, whatever the question, so a question in other words still finds its answer ("Where does the user live now?" against "I moved to Pune"). With it (`min_relevance=0` is enough), a short history is selected from like a long one, and a question that matches nothing gets an empty context however little is stored. A summary question still gets a short history whole.
+- **With a scorer** (`relevance="semantic"` or your own), every candidate the scorer read counts as bearing on the question, and turns it did not read need a shared word. A scorer's scores only compare with each other, so its best candidates pass any floor: an off-topic question still gets the turns it scored highest. Filter on your own scores inside the scorer if you need an absolute cut.
+- **Not affected:** summaries (`coverage`), which are built from the opening of many turns whatever they share with the question, and the sections above the turns. A standing request is shown without a shared word, because it says how every answer should be; turn the sections off with `standing_requests=False` and `preferences=False`.
+
+`llmslim serve` takes `fill`, `min_relevance` and `shares` on `POST /v1/memories/search`, and `llmslim serve` and `llmslim mcp` take `--fill` and `--min-relevance` for their defaults.
+
+### Shares of the budget
+
+`shares` says how the budget is shared between roles when the history does not fit, as `{role: share}`. The roles are the stored ones, `user`, `assistant`, `system` and `tool` (the names `add` accepts for them work too, such as `human` or `function`). Shares are from 0 to 1 and add up to at most 1.
+- **`"user"`** is the share reserved for user turns: 0.55 unless you set it.
+- **Any other role you name** gets a pool of its own: its turns are ranked among themselves and that share of the budget is reserved for them. Without a share, system and tool turns are ranked with the assistant's replies, where long replies that repeat the question's words can crowd out a short log line.
+- **Roles you do not name** share what is left, and room a role does not use goes to the others.
+
+An agent that keeps a task log can store its lines as `tool` turns and give them room:
+
+```python
+memory = Memory("memory.db", shares={"user": 0.4, "tool": 0.3})
+memory.add({"role": "tool", "content": "task log: backup finished, 917 files"}, user_id="asha")
+```
+
+The defaults are unchanged: with no `shares`, search selects as before. Summaries have their own fixed shares.
+
+## When users paraphrase: add a scorer
+
+Lexical relevance matches words. "What should I cook for dinner?" does not find "I'm vegetarian", and "Who is supervising my project?" does not find "my thesis guide is Dr. Rao". When users ask in other words than they wrote, give `Memory` a scorer. It reads the question and the strongest candidates (160 user turns and 80 reply windows; when words match, those first, then the most recent) and ranks them by meaning:
+
+```python
+# The built-in cross-encoder: pip install "llmslim[semantic]"
+memory = Memory("memory.db", relevance="semantic")
+
+# Or any callable: scorer(query, texts) -> one score per text, higher is more relevant.
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer("BAAI/bge-m3")
+
+def bge_m3(query, texts):
+    vectors = model.encode([query, *texts], normalize_embeddings=True)
+    return (vectors[1:] @ vectors[0]).tolist()
+
+memory = Memory("memory.db", relevance=bge_m3)
+```
+
+- **What it costs.** A model runs on every search that has to select. The stored texts are the same from one search to the next, so cache their vectors by text.
+- **What it gave in one integration.** The founder measured LLMSlim inside his own agent in November 2026, on a small synthetic benchmark: one laptop, 43 questions over about 22,000 tokens of invented history, a 1,000-token budget, answers by Claude Haiku 5.5 judged by exact match. This is his own measurement, not a benchmark result:
+
+  | | Facts found | Reworded questions | Correct answers | Time per search |
+  |---|---|---|---|---|
+  | Lexical (no model) | 49 of 53 (92.5%) | 2 of 5 facts | 40 of 43 | 20 ms |
+  | With bge-m3 as the scorer (served by Ollama) | 51 of 53 (96.2%) | 3 of 5 facts | 42 of 43 | 1.3 s (13.8 s the first time) |
+
+  The scorer helped most on the reworded questions and still missed two of their five facts. It needs the embedding model in memory (about 1.2 GB for bge-m3 in that setup). The questions were written by the evaluator and most share words with the stored text, which favours word matching.
+- **A scorer can be set per call** (`search(..., relevance=...)`), so you can keep lexical search for most questions and rescore only when it returns little.
 
 ## Why a turn was kept or left out
 
@@ -142,11 +233,11 @@ data = context.explanation.to_dict()  # JSON-ready; SearchExplanation.from_dict 
   - `user_turn_cap`: the most one user turn may take whole;
   - `clipped`: whether the last resort cut the text to whole words.
 - **Every stored turn of the scope** (`turns`, oldest first, turns outside the time window included):
-  - its `session` and its `pool` (`user` or `reply`; system and tool turns are in the reply pool);
+  - its `session` and its `pool` (`user` or `reply`; system and tool turns are in the reply pool, unless `shares` gave their role a pool of its own, which is named after the role);
   - `status`: `kept`, `clipped` (kept in part) or `dropped`, and the `reason`;
   - `tokens`: what its block takes in the text, and `share`, that over the budget.
 - **Every candidate of a turn** (`turn.candidates`). A user turn is one candidate. A reply is cut into windows, each a candidate of its own. In a summary, a turn's opening is one. Each candidate has:
-  - its pool: `user`, `reply`, or `detail` (reply passages a summary keeps whole);
+  - its pool: `user`, `reply`, a role that `shares` gave a pool of its own, or `detail` (reply passages a summary keeps whole);
   - `rank`: 1 is the first its pool tried;
   - `score`: the relevance it was ranked by. Compare scores within a pool only;
   - its own size in `tokens`, and its status and reason.
@@ -169,6 +260,8 @@ data = context.explanation.to_dict()  # JSON-ready; SearchExplanation.from_dict 
 | `over_budget` | It did not fit in the room left in the budget. |
 | `over_share` | It did not fit in the share of the budget its pool or section may take (`user_room`, a section's `cap`). |
 | `budget_full` | Never tried: fewer than 8 tokens of room were left when its turn came. |
+| `no_match` | It shares nothing with the question, and `fill` is off. |
+| `below_min_relevance` | It scores under `min_relevance` of the best match in its pool. |
 | `share_full` | Never tried: the share of a summary for whole reply passages was full. |
 | `duplicate` | Its words are almost all in text already kept. |
 | `dropped_at_fit` | Selected, then dropped because the exact count of the rendered text ran over the budget (the lowest-scored first). |
@@ -361,11 +454,13 @@ Mem0 account to a search, with real output.
 
 ## Limits
 
-- **Lexical mode matches words, not meanings.** Forms of the same word match ("move", "moved" and "moving"), but a question phrased in different words from the stored turn can miss it, e.g. "allergy" against "allergic", or "home" against "apartment". Use `relevance="semantic"` where users paraphrase.
+- **Lexical mode matches words, not meanings.** Forms of the same word match ("move", "moved" and "moving"), but a question phrased in different words from the stored turn can miss it, e.g. "allergy" against "allergic", or "home" against "apartment". Use a scorer where users paraphrase (see [When users paraphrase](#when-users-paraphrase-add-a-scorer)).
+- **Common words and contractions are not matched.** Question words, auxiliaries and other common words ("what", "does", "should", "the") are left out, and a contraction is split at its apostrophe, so "what's" is "what" and "s", both left out, and "Caroline's" matches "Caroline". A contraction typed without its apostrophe ("whats", "dont") is left out too. Up to 0.12, "what's" was a word of its own, so "What's X?" matched every stored turn that said "What's".
+- **Bearing on the question is not the same as answering it.** See [Only what bears on the question](#only-what-bears-on-the-question): a question that shares everyday words with a long history still gets a nearly full budget.
 - **Nothing is reconciled.** When a fact changes ("I moved to Pune"), both turns stay, each under its date, and the model sees which is newer. A later statement is brought along with an earlier one only when they share a rare word (a name, a number, a path, a tool): "I love a good steak" and "I went vegetarian" share none, so in lexical mode the change reaches the context only as a stated preference ("no meat anymore") or by its own match with the question. A later turn that shares a rare word without changing anything comes along too, and costs room. Delete or `update` a turn to correct it.
 - **`score` is for display and ordering.** It is a lexical overlap from 0 to 1. Selection itself ranks user turns and reply windows with LLMSlim's focus engine (and the reranker when `relevance="semantic"`).
 - **Question routing is a fixed English pattern.** A question phrased unusually can get the wrong sections; the turns that answer it are still ranked by relevance.
-- **Questions with no Latin-script word are matched on their letters.** Ranking matches Latin-script words and numbers. A question with neither (written in Chinese, Japanese, Russian or Arabic, say, or made only of common words such as "What is it?") is matched on its other letters instead: each pair of adjacent letters counts as a word (a letter on its own, when it stands alone), ranked with the same BM25. There is no dictionary, so this is rougher than matching words. Turns that share none of them come after the turns that do, replies included, and a standing request's words are not added to the question; when no turn shares any (as for "What is it?"), the most recent turns come first. With `relevance="semantic"` or your own scorer, the scorer then reads the strongest of these candidates, as for any question; the default cross-encoder was trained on English, so expect less from it in other languages. A history check with nothing to match gets no conflicts section. Stored text in any script is kept and shown as it was written.
+- **Questions with no Latin-script word are matched on their letters.** Ranking matches Latin-script words and numbers. A question with neither (written in Chinese, Japanese, Russian or Arabic, say, or made only of common words such as "What is it?") is matched on its other letters instead: each pair of adjacent letters counts as a word (a letter on its own, when it stands alone), ranked with the same BM25. There is no dictionary, so this is rougher than matching words. Turns that share none of them come after the turns that do, replies included, and a standing request's words are not added to the question; when no turn shares any (as for "What is it?"), nothing is returned, or with `fill=True` the most recent turns. With `relevance="semantic"` or your own scorer, the scorer then reads the strongest of these candidates, as for any question; the default cross-encoder was trained on English, so expect less from it in other languages. A history check with nothing to match gets no conflicts section. Stored text in any script is kept and shown as it was written.
 - **Cutting a long turn.** When a budget is too small for any whole turn, the best one is cut to fit, at a space when it has one. A turn with no space where a whole word fits (Chinese or Japanese prose, a long URL or token) is cut between two characters instead. A cut never splits what shows as one character (a letter and its accents, an emoji with its modifiers, a flag), the context stays within the budget, and the cut text ends with " ...". With a budget it fits in, the turn is returned whole.
 - **The same context on one installation.** With lexical relevance, a search is deterministic. Across installations the token counter (tiktoken or the estimate) and the sentence splitter (NLTK or the built-in one) change what is selected, and a semantic model's scores can differ in their last digits between machines, thread counts and batch sizes, which can swap two near-tied turns.
 - **Scale.** `search` reads the whole scope on every call. On a laptop CPU (Intel i5-13420H), with lexical relevance and a 2,000-token budget, a search over a 100k-token history in SQLite (164 turns) took about 45 ms at the median and 65 ms at p95 once its turns had been read; the first search after the process starts took about 0.3 s, because it splits every stored turn into sentences first. Keep scopes per user or per agent.

@@ -21,7 +21,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from .ranking import may_reach_priority, reaches_priority
 from .rerank import Scorer
@@ -30,8 +30,15 @@ from .tokens import count_tokens
 
 # ------------------------------------------------------------------ terms
 
-_WORD = re.compile(r"[a-z0-9]+(?:['.][a-z0-9]+)*")
-_STOP = frozenset(
+# A word: letters and digits, with dots inside it ("e.g", "3.5", "node.js"). An apostrophe ends a word, so "what's"
+# is "what" and "s", "don't" is "don" and "t", and "Caroline's" is "caroline" and "s": each part of a contraction is a
+# stop word, and a name's possessive matches the name. A contraction typed without its apostrophe ("whats", "dont",
+# "im") is a stop word too. Up to 0.12 an apostrophe joined the parts, so "what's" was a term of its own and matched
+# every stored turn that began with it; ``SPLIT_CONTRACTIONS`` off restores that.
+SPLIT_CONTRACTIONS = True
+_WORD = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)*")
+_WORD_JOINED = re.compile(r"[a-z0-9]+(?:['.][a-z0-9]+)*")
+_STOP_JOINED = frozenset(
     """a an the and or but if then else of to in on at by for with from as is are was were be been being this that
     these those it its i me my we our you your he she him her his they them their what which who whom whose when where
     why how do does did done have has had having not no nor so too very can could should would will shall may might
@@ -39,6 +46,22 @@ _STOP = frozenset(
     each few more most other some own same only s t don isn aren wasn weren hasn haven hadn doesn didn won wouldn
     shouldn couldn mustn let us via per am ll ve re d m o y""".split()
 )
+_STOP = _STOP_JOINED | frozenset(
+    """whats whos wheres whens hows whys thats theres heres lets dont doesnt didnt isnt arent wasnt werent havent
+    hasnt hadnt wouldnt shouldnt couldnt mustnt cant wont im ive youre youve youll youd weve theyre theyve theyll
+    theyd itll""".split()
+)
+
+
+def _words(text: str) -> List[str]:
+    """The words of lower-cased ``text`` (see ``_WORD``)."""
+    return (_WORD if SPLIT_CONTRACTIONS else _WORD_JOINED).findall(text)
+
+
+def _stop_words() -> FrozenSet[str]:
+    return _STOP if SPLIT_CONTRACTIONS else _STOP_JOINED
+
+
 _SUFFIXES = (
     "ational",
     "ization",
@@ -92,7 +115,8 @@ def _stem(word: str) -> str:
 
 def terms(text: str) -> List[str]:
     """Lower-cased, stop-word-free, lightly stemmed terms; numbers are kept as they are."""
-    return [_stem(w) for w in _WORD.findall(text.lower()) if w not in _STOP]
+    stop = _stop_words()
+    return [_stem(w) for w in _words(text.lower()) if w not in stop]
 
 
 @lru_cache(maxsize=1 << 15)
@@ -428,20 +452,17 @@ def _answer_type(query: str) -> Optional[str]:
 
 def _joined(words: Sequence[str]) -> List[str]:
     """Adjacent word pairs written as one word: "super bowl" -> "superbowl", "gall bladder" -> "gallbladder"."""
+    stop = _stop_words()
     return [
         _stem(a + b)
         for a, b in zip(words, words[1:])
-        if len(a) >= 3
-        and len(b) >= 3
-        and a not in _STOP
-        and b not in _STOP
-        and not (a + b).isdigit()
+        if len(a) >= 3 and len(b) >= 3 and a not in stop and b not in stop and not (a + b).isdigit()
     ]
 
 
 @lru_cache(maxsize=1 << 15)
 def _joined_words(text: str) -> Tuple[str, ...]:
-    return tuple(_joined(_WORD.findall(text.lower())))
+    return tuple(_joined(_words(text.lower())))
 
 
 def _with_compounds(
@@ -451,9 +472,7 @@ def _with_compounds(
     writes as one. Matching forms are added to the unit's terms (or the query's), so BM25 sees them as one term."""
     vocab = {t for ts in unit_terms for t in ts}
     wanted = set(query_terms)
-    joined_query = [
-        j for j in _joined(_WORD.findall(query.lower())) if j in vocab and j not in wanted
-    ]
+    joined_query = [j for j in _joined(_words(query.lower())) if j in vocab and j not in wanted]
     for i, u in enumerate(units):
         extra = [j for j in _joined_words(u.text) if j in wanted]
         if extra:

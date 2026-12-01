@@ -50,6 +50,8 @@ TURN_REASONS = {
     "dropped_at_fit",
     "detail_kept",
     "no_candidate",
+    "no_match",
+    "below_min_relevance",
     "user_turn_cap",
     "windows",
     "opening",
@@ -136,12 +138,14 @@ GOLDEN_DATE_0_12 = json.loads(cases.GOLDEN_DATE_0_12.read_text(encoding="utf-8")
 @needs_tiktoken
 @pytest.mark.parametrize("kind", ["memory", "sqlite"])
 @pytest.mark.parametrize("case", cases.CASES, ids=CASE_IDS)
-def test_date_format_gives_back_the_0_12_labels(case, kind, tmp_path):
-    # date_format="%Y-%m-%d" gives the labels search used before date_format defaulted to None. These hashes were the
-    # golden file's from before that change (ids, scores and token counts included) until selection began charging
-    # each kept turn what it adds in place, which lets more turns fit with any labels.
+def test_date_format_and_fill_give_back_the_0_12_output(case, kind, tmp_path):
+    # date_format="%Y-%m-%d" gives the labels search used before date_format defaulted to None, and fill=True the
+    # filled budget it returned before fill became an option that is off by default. These hashes were the golden
+    # file's from before the first change (ids, scores and token counts included) until selection began charging
+    # each kept turn what it adds in place, which lets more turns fit with any labels. They were not regenerated when
+    # fill was added: with fill=True, search selects exactly what it selected before.
     store = store_for(kind, tmp_path / "memory.db")
-    context = cases.run(case, store, date_format=cases.DATE_0_12)
+    context = cases.run(case, store, date_format=cases.DATE_0_12, fill=True)
     assert cases.pinned(context)["sha256"] == GOLDEN_DATE_0_12[case[0]]
 
 
@@ -344,7 +348,7 @@ def test_a_budget_of_zero_is_refused_and_one_token_keeps_nothing():
     assert context.text == "" and context.tokens == 0 and explanation.room == 1
     assert all(t.status == "dropped" and t.tokens == 0 and t.share == 0 for t in explanation.turns)
     reasons = {t.reason for t in explanation.turns}
-    assert reasons <= {"budget_full", "over_budget", "over_share", "dropped_at_fit"}
+    assert reasons <= {"budget_full", "over_budget", "over_share", "dropped_at_fit", "no_match"}
     # The best piece was cut to fit as a last resort, then dropped: not even that fitted one token.
     assert "dropped_at_fit" in reasons
     # A budget of one token with nothing stored is the whole (empty) history.
@@ -360,10 +364,14 @@ def test_a_turn_far_larger_than_the_budget(monkeypatch):
     (candidate,) = story.candidates
     assert candidate.tokens > context.budget > story.tokens > 0
     assert explanation.user_turn_cap == 120 and "4417" in context.text
+    # The reply shares nothing with the question, so none of it is kept; with fill=True its windows top the budget up.
+    assert reply.status == "dropped" and reply.reason == "no_match" and len(reply.candidates) > 5
+    assert {c.reason for c in reply.candidates} == {"no_match"}
+    reply = explained("huge_user", fill=True)[1].turns[1]
     assert reply.reason == "windows" and len(reply.candidates) > 5
     assert {c.status for c in reply.candidates} == {"kept", "dropped"}
     # Smaller budgets: the best piece is cut to fit as a last resort, or, when selection charged it too little (here
-    # with every turn's label free), cut short by the exact count.
+    # with every turn's label free, and a reply window that fill=True added), cut short by the exact count.
     memory = cases.huge().memory
     question = CASE["huge_user"][2]
     for budget, reason, free in ((19, "last_resort", False), (36, "cut_at_fit", True)):
@@ -371,13 +379,13 @@ def test_a_turn_far_larger_than_the_budget(monkeypatch):
             if free:
                 patch.setattr(turns.Selection, "opening_cost", lambda self, piece, text: 0)
             explanation = memory.search(
-                question, user_id="u1", budget=budget, explain=True
+                question, user_id="u1", budget=budget, explain=True, fill=free
             ).explanation
         clipped = [t for t in explanation.turns if t.status == "clipped"]
         assert [t.reason for t in clipped] == [reason]
         assert explanation.tokens <= budget
     dropped = explained("huge_tiny")[1]
-    assert {t.reason for t in dropped.turns} == {"dropped_at_fit", "over_budget"}
+    assert {t.reason for t in dropped.turns} == {"dropped_at_fit", "no_match"}
 
 
 def test_ties_are_ranked_in_date_order():
@@ -409,9 +417,14 @@ def test_non_latin_questions_are_explained_on_their_letters():
     assert cat.status == "kept" and "小白" in context.text
     (candidate,) = cat.candidates
     assert candidate.pool == "user" and candidate.rank == 1 and candidate.score > 0
-    # The best match for the Russian question is longer than its 40-token budget can hold with its label: the
-    # explanation says so, and with more room it is kept.
+    # The best match for the Russian question is longer than its 40-token budget can hold with its label. Nothing
+    # else shares a letter pair with the question, so the match is cut to fit; with fill=True the turns that do fit
+    # take the room, and the explanation says the match was over the budget. With more room it is kept.
     context, explanation = explained("russian")
+    best = by_id(explanation)["m0027"]
+    assert (best.status, best.reason, best.candidates[0].rank) == ("clipped", "last_resort", 1)
+    assert [turn.item.id for turn in context.turns] == ["m0027"]
+    context, explanation = explained("russian", fill=True)
     best = by_id(explanation)["m0027"]
     assert (best.status, best.reason, best.candidates[0].rank) == ("dropped", "over_budget", 1)
     assert best.candidates[0].score > 0 and "Москве" not in context.text
@@ -590,7 +603,9 @@ def test_the_last_resort_clip_is_explained(monkeypatch):
     monkeypatch.setattr(turns.Selection, "opening_cost", lambda self, piece, text: 0)
     memory = cases.lentils().memory
     for budget in (15, 40, 90):
-        context = memory.search("Where did I move to?", user_id="u1", budget=budget, explain=True)
+        context = memory.search(
+            "Where did I move to?", user_id="u1", budget=budget, explain=True, fill=True
+        )
         explanation = context.explanation
         assert explanation.clipped and context.tokens <= budget
         total = sum(t.tokens for t in explanation.turns) + sum(

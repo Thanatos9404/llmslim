@@ -643,3 +643,83 @@ def test_new_key_prints_a_strong_key(capsys):
     assert main(["--new-key"]) == 0
     key = capsys.readouterr().out.strip()
     assert len(key) >= 40 and api_keys_from([key], {}) == [key]
+
+
+def test_search_returns_only_what_bears_on_the_question_unless_asked_to_fill(client):
+    for day in range(30):
+        _add(client, f"Day {day}: what should I cook with lentils tonight?", user_id="asha")
+    _add(client, "I'm allergic to peanuts.", user_id="asha")
+    _add(
+        client,
+        [{"role": "tool", "content": "task log: pharmacy order 4417 collected"}],
+        user_id="asha",
+    )
+
+    def search(query, **extra):
+        payload = {"query": query, "user_id": "asha", "budget": 120, **extra}
+        return client.post("/v1/memories/search", json=payload, headers=AUTH)
+
+    off_topic = "What's the capital of Australia?"
+    for extra in ({}, {"fill": False}, {"fill": None, "min_relevance": None, "shares": None}):
+        body = search(off_topic, **extra).json()
+        assert (body["text"], body["turns"], body["tokens"]) == ("", [], 0)
+    filled = search(off_topic, fill=True).json()
+    assert filled["tokens"] > 90 and "lentils" in filled["text"] and len(filled["turns"]) > 3
+    matched = search("Am I allergic to anything?").json()
+    assert [turn["content"] for turn in matched["turns"]] == ["I'm allergic to peanuts."]
+    assert search("Am I allergic to anything?", min_relevance=1).json()["text"] == matched["text"]
+    shared = search("Which pharmacy order was collected?", shares={"user": 0.3, "tool": 0.3})
+    assert shared.status_code == 200 and "4417" in shared.json()["text"]
+    for extra, message in (
+        ({"fill": "yes"}, "fill must be true or false"),
+        ({"fill": 1}, "fill must be true or false"),
+        ({"min_relevance": "high"}, "min_relevance must be a number from 0 to 1"),
+        ({"min_relevance": True}, "min_relevance must be a number from 0 to 1"),
+        ({"min_relevance": 2}, "min_relevance must be a number from 0 to 1"),
+        ({"shares": [0.5]}, "shares must be an object of a role and its share"),
+        (
+            {"shares": {"log": 0.2}},
+            "shares: unknown role 'log' (use user, assistant, system, tool)",
+        ),
+        (
+            {"shares": {"tool": 0.9}},
+            "shares add up to 1.45, more than 1 (user turns keep 0.55 unless you set it)",
+        ),
+        (
+            {"fill": True, "min_relevance": 0.2},
+            "fill=True keeps turns that match nothing, so it cannot be combined with min_relevance",
+        ),
+    ):
+        refused = search("Am I allergic to anything?", **extra)
+        assert refused.status_code == 400, extra
+        assert refused.json()["error"] == {"type": "invalid_request", "message": message}
+
+
+def test_main_passes_fill_and_min_relevance_to_the_memory(monkeypatch, tmp_path):
+    import llmslim.server as server
+
+    seen = {}
+    create = server.create_app
+
+    def created(memory, **options):
+        seen.update(fill=memory.fill, min_relevance=memory.min_relevance)
+        return create(memory, **options)
+
+    monkeypatch.setattr(server, "create_app", created)
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: None)
+    monkeypatch.delenv("LLMSLIM_API_KEYS", raising=False)
+    db = str(tmp_path / "m.db")
+    assert main(["--db", db]) == 0 and seen == {"fill": False, "min_relevance": None}
+    assert main(["--db", db, "--fill"]) == 0 and seen == {"fill": True, "min_relevance": None}
+    assert main(["--db", db, "--min-relevance", "0"]) == 0
+    assert seen == {"fill": False, "min_relevance": 0.0}
+    for flags, message in (
+        (
+            ["--min-relevance", "-0.5"],
+            "llmslim serve: --min-relevance must be a number from 0 to 1",
+        ),
+        (["--fill", "--min-relevance", "0.2"], "--fill and --min-relevance cannot be combined"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            main(["--db", str(tmp_path / "other.db"), *flags])
+    assert not (tmp_path / "other.db").exists()

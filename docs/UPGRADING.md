@@ -32,6 +32,7 @@ These commands work once 1.0.0rc1 is on PyPI. Until then, the main branch is wha
 |---|---|---|
 | runs on Python 3.9 | 1.0 needs Python 3.10 or newer | [Python 3.10 or newer](#python-310-or-newer) |
 | compares `Memory.search` text with recorded output | a session's date is shown once | [A session's date is shown once](#a-sessions-date-is-shown-once) |
+| expects `Memory.search`, `POST /v1/memories/search` or `recall` to fill the budget, or to return something for every question | only turns that bear on the question are returned; the context can be short or empty | [Search returns only what bears on the question](#search-returns-only-what-bears-on-the-question) |
 | reads the requests or preferences sections of `Memory.search` text line by line | a later turn on the same subject can follow each item | [Output that changes](#output-that-changes) |
 | imports a helper, constant or re-exported name from an integration module, `llmslim.mcp` or `llmslim.server`, or uses `from ... import *` | some names left `__all__` | [Names that left `__all__`](#names-that-left-__all__) |
 | stores trace ids or compares `planner_version` with a constant | `planner_version` is the release | [The planner version is the release](#the-planner-version-is-the-release) |
@@ -70,14 +71,15 @@ session. Any other kept turn used to repeat the date, `[2026-10-17] assistant: .
 alone, under the stamp above it. The repeated date was most of each kept turn's label, so more turns fit. A history
 that fits the budget whole still shows the full stamp on every turn.
 
-To get the 0.12 labels back, pass the old default. The turns selected can still differ from 0.12's: search now
-charges each kept turn what it adds to the context, so it fills its budget and more turns fit (see the CHANGELOG).
+To get the 0.12 labels back, pass the old default, with `fill=True` for the filled budget of 0.12 (next section).
+The turns selected can still differ from 0.12's: search now charges each kept turn what it adds to the context, so
+more turns fit in the same budget (see the CHANGELOG).
 
 ```python
 from llmslim.memory import Memory
 from llmslim.memory.compat import Mem0Memory
 
-memory = Memory("memory.db", date_format="%Y-%m-%d")
+memory = Memory("memory.db", date_format="%Y-%m-%d", fill=True)
 mem0_style = Mem0Memory("memory.db", date_format="%Y-%m-%d")  # it passes the option on to Memory
 ```
 
@@ -85,6 +87,45 @@ mem0_style = Mem0Memory("memory.db", date_format="%Y-%m-%d")  # it passes the op
 for it. Stored text still can't pass for a label: where a label can be the role alone, a line in a code block or table
 that starts with `user:`, `assistant:`, `system:` or `tool:` is indented by two spaces. With a `date_format` string,
 only dated lookalikes are indented, as in 0.12.
+
+## Search returns only what bears on the question
+
+When a history does not fit the budget, 0.12 filled the budget: after the turns that matched the question, what was
+left went to the remaining turns, the ones that shared nothing with it included. An off-topic question came back with
+a full block of unrelated conversation, and whatever was in it went into the prompt.
+
+In 1.0, `Memory.search` keeps a turn only when it bears on the question: it shares a word with it, it is in a session
+where another turn does, it shares a word with the best matches, or it is the user's later statement on the subject
+of the best match. So:
+
+- the context can be shorter than the budget;
+- a question that matches nothing, or has nothing to match on ("And then?"), gets an empty context:
+  `context.text == ""`, `context.turns == ()`, `context.tokens == 0`. Check for it before adding a history section
+  to a prompt. 0.12 returned the most recent turns for a question with nothing to match on;
+- "What's X?" no longer matches every turn that says "What's": contractions are split at the apostrophe and their
+  parts are common words, which are not matched. A possessive now matches the name ("Caroline's" and "Caroline").
+  This also changes, slightly, which sentences `compress(..., query=...)` and `fit` keep for a query with an
+  apostrophe in it.
+
+A history that fits the budget is still returned whole, whatever the question. The standing requests, preferences
+and conflicts sections and summaries are unchanged.
+
+What to do:
+
+| You want | Do this |
+|---|---|
+| the 0.12 behaviour | `Memory(..., fill=True)`, or `fill=True` on one `search`. Over HTTP, `"fill": true` in the request, or start the server with `llmslim serve --fill`. For MCP, `llmslim mcp --fill`. With `fill=True`, search selects exactly what it selected before the option existed. |
+| a stricter cut | `min_relevance`, from 0 to 1: a turn is kept only when it scores at least that share of the best match. It costs recall ([the figures](MEMORY.md#only-what-bears-on-the-question)). |
+| the same rule for a short history | `min_relevance=0`: a history that fits is selected from too. |
+| more room for an agent's task log | store its lines as `tool` turns and pass `shares={"user": 0.4, "tool": 0.3}` ([shares](MEMORY.md#shares-of-the-budget)). |
+
+On development data (LongMemEval-S and LoCoMo, no model in the loop) the new default keeps the labelled evidence as
+often as 0.12 did, within one or two questions: 90.9% and 95.8% of LongMemEval questions at 2,500 and 10,000 tokens
+(0.12's behaviour: 90.6% and 95.8%), and 80.0% and 93.9% of LoCoMo questions (80.0% and 94.3%). It is not a privacy
+filter: a question that shares everyday words with a long history still gets a nearly full budget.
+
+The `recall` tool of `llmslim mcp` now answers "No stored message matches the question within the N-token budget"
+when nothing is returned (it said "No stored message fits the N-token budget").
 
 ## Names that left `__all__`
 
@@ -245,8 +286,9 @@ far over the budget it was. If you need a hard ceiling, ask for 2% less: a budge
 Which turns `Memory.search` keeps, and the text it returns, is output content, which a release may improve
 ([API stability](API_STABILITY.md#what-a-version-number-promises)). Besides the date labels above, in 1.0:
 
-- **Search fills its budget.** Each kept turn is charged what it adds to the context, so more turns fit at the same
-  budget.
+- **Each kept turn is charged what it adds to the context,** so more turns fit at the same budget. (Whether the
+  budget is filled at all is now an option: see
+  [Search returns only what bears on the question](#search-returns-only-what-bears-on-the-question).)
 - **Short replies come in with their session.** In a conversation between two people stored as `user` and
   `assistant`, a reply short enough to be one window inherits its session's relevance, as a user turn does.
 - **A correction comes with what it corrects.** The strongest match brings along the user's later turns on its
@@ -262,7 +304,8 @@ Re-record any test that compares search output byte for byte.
 
 - **Stored memory.** SQLite files and Postgres tables written by 0.12 open in 1.0 as they are.
 - **Signatures.** Apart from the `date_format` default, every change to a public signature adds a keyword with a
-  default: `Memory.search(..., explain=False)`, `MemoryContext.explanation` and `create_app(..., allowed_hosts=None,
+  default: `Memory(..., fill=False, min_relevance=None, shares=None)`, `Memory.search(..., explain=False, fill=None,
+  min_relevance=None, shares=None)`, `MemoryContext.explanation` and `create_app(..., allowed_hosts=None,
   chat=None)`.
 - **MCP.** The tools of `llmslim mcp`, their input and output schemas and their hints are unchanged.
 - **HTTP and the command line.** Every route, request field and flag of 0.12 is still there. 1.0 adds routes, fields

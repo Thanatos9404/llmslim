@@ -107,7 +107,7 @@ def test_recall_stays_within_its_budget_and_says_when_nothing_fits(memory):
     )
     assert head.startswith("Recalled conversation history (") and count_tokens(recalled) <= 120
     nothing = _text(_call(server, "recall", {"query": query, "budget": 1}))
-    assert nothing.startswith("No stored message fits the 1-token budget (")
+    assert nothing.startswith("No stored message matches the question within the 1-token budget (")
 
 
 def test_sessions_scope_remember_and_recall(memory):
@@ -314,3 +314,58 @@ def test_stdio_end_to_end(tmp_path):
         Memory(tmp_path / "memory.db").get_all(user_id="asha")[0].content
         == "I moved to Pune last month."
     )
+
+
+def test_recall_returns_only_what_bears_on_the_question(memory):
+    for day in range(40):
+        memory.add(
+            f"Day {day}: we walked by the river and the weather was mild.", user_id="default"
+        )
+    memory.add("This repo uses pnpm, never npm.", user_id="default")
+    server = build_server(memory, user_id="default")
+    off_topic = {"query": "What's the capital of Australia?", "budget": 150}
+    nothing = _text(_call(server, "recall", off_topic))
+    assert nothing.startswith(
+        "No stored message matches the question within the 150-token budget ("
+    )
+    head, _, recalled = _text(
+        _call(
+            server, "recall", {"query": "Which package manager does the repo use?", "budget": 150}
+        )
+    ).partition("\n\n")
+    assert head.startswith("Recalled conversation history (") and "pnpm" in recalled
+    assert "river" not in recalled
+    # A memory opened with fill=True (llmslim mcp --fill) fills the budget, as before.
+    memory.fill = True
+    filled = _text(_call(server, "recall", off_topic))
+    assert filled.startswith("Recalled conversation history (") and "river" in filled
+
+
+def test_cli_fill_and_min_relevance_set_the_memory(monkeypatch, tmp_path):
+    args = build_parser().parse_args([])
+    assert args.fill is False and args.min_relevance is None
+    built = {}
+
+    class Built:
+        def run(self, transport):
+            built["transport"] = transport
+
+    def build(memory, **scope):
+        built.update(fill=memory.fill, min_relevance=memory.min_relevance)
+        return Built()
+
+    monkeypatch.setattr("llmslim.mcp_server.build_server", build)
+    assert main(["--db", str(tmp_path / "a.db")]) == 0
+    assert built == {"fill": False, "min_relevance": None, "transport": "stdio"}
+    assert main(["--db", str(tmp_path / "a.db"), "--fill"]) == 0
+    assert built == {"fill": True, "min_relevance": None, "transport": "stdio"}
+    assert main(["--db", str(tmp_path / "a.db"), "--min-relevance", "0.25"]) == 0
+    assert built == {"fill": False, "min_relevance": 0.25, "transport": "stdio"}
+    for flags, message in (
+        (["--min-relevance", "2"], "--min-relevance must be a number from 0 to 1"),
+        (["--min-relevance", "nan"], "--min-relevance must be a number from 0 to 1"),
+        (["--fill", "--min-relevance", "0.2"], "--fill and --min-relevance cannot be combined"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            main(["--db", str(tmp_path / "b.db"), *flags])
+    assert not (tmp_path / "b.db").exists()

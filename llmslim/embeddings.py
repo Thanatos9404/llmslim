@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Union
 import numpy as np
 
 # scikit-learn's default token pattern: words of two or more word characters.
-_TOKEN = re.compile(r"(?u)\b\w\w+\b")
+_TOKEN = r"(?u)\b\w\w+\b"
 
 # The English stop words of scikit-learn (sklearn.feature_extraction.text.ENGLISH_STOP_WORDS), which took them from
 # the Glasgow Information Retrieval Group (http://ir.dcs.gla.ac.uk/resources/linguistic_utils/stop_words). The list
@@ -165,9 +165,10 @@ def _tfidf(texts: Sequence[str]) -> Optional[_SparseRows]:
     first_seen: List[int] = []
     counts: List[int] = []
     indptr = [0]
+    find_tokens = re.compile(_TOKEN).findall  # compiled once: re keeps it
     for text in texts:
         counter: Dict[int, int] = {}
-        for token in _TOKEN.findall(text.lower()):
+        for token in find_tokens(text.lower()):
             if token in _ENGLISH_STOP_WORDS:
                 continue
             index = vocabulary.setdefault(token, len(vocabulary))

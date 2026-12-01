@@ -11,6 +11,8 @@ import asyncio
 import inspect
 import json
 import random
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -90,6 +92,39 @@ def test_the_names_are_public_and_the_private_paths_still_import():
     assert fit_text is private_fit and is_json is private_is_json
     assert shorten_json is private_shorten_json and shorten_tool_output is private_shorten
     assert TOOL_HINT is private_hint and isinstance(TOOL_HINT, str) and TOOL_HINT != SHELL_HINT
+
+
+def test_the_names_load_on_first_use_so_importing_llmslim_costs_what_it_did():
+    script = (
+        "import json, sys\n"
+        "import llmslim\n"
+        "lazy = ('llmslim._fit', 'llmslim._json_output', 'llmslim._tool_output', 'llmslim._warmup')\n"
+        "at_import = [m for m in lazy + ('llmslim.focus', 'sklearn', 'scipy') if m in sys.modules]\n"
+        "from llmslim import fit_text, warmup\n"
+        "namespace = {}\n"
+        "exec('from llmslim import *', namespace)\n"
+        "try:\n"
+        "    llmslim.no_such_name\n"
+        "except AttributeError as error:\n"
+        "    missing = str(error)\n"
+        "print(json.dumps({\n"
+        "    'at_import': at_import,\n"
+        "    'loaded': all(m in sys.modules for m in lazy),\n"
+        "    'star': all(namespace[n] is getattr(llmslim, n) for n in llmslim.__all__),\n"
+        "    'cached': llmslim.__dict__['fit_text'] is fit_text and 'warmup' in vars(llmslim),\n"
+        "    'missing': missing,\n"
+        "}))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, cwd=ROOT
+    )
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == {
+        "at_import": [],
+        "loaded": True,
+        "star": True,
+        "cached": True,
+        "missing": "module 'llmslim' has no attribute 'no_such_name'",
+    }
 
 
 def test_fit_text_of_the_mcp_server_module_is_the_same_function():

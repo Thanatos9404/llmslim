@@ -4,14 +4,53 @@
 backend (no model downloads required). If ``sentence-transformers`` is
 installed and a model can be downloaded, it is used automatically for
 higher-quality semantic embeddings.
+
+The TF-IDF backend is computed here with NumPy alone. It gives exactly the matrix that scikit-learn's
+``TfidfVectorizer(stop_words="english")`` gives (the same vocabulary, column order and float64 values, to the last
+bit), without importing scikit-learn: that import took 2 to 3 seconds and about 80 MB on the first compression in a
+process. ``tests/test_embeddings_tfidf.py`` checks the two against each other.
 """
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
+
+# scikit-learn's default token pattern: words of two or more word characters.
+_TOKEN = re.compile(r"(?u)\b\w\w+\b")
+
+# scikit-learn's ENGLISH_STOP_WORDS (BSD-3-Clause), the Glasgow Information Retrieval Group's list.
+_ENGLISH_STOP_WORDS = frozenset(
+    (
+        "a about above across after afterwards again against all almost alone along already "
+        "also although always am among amongst amoungst amount an and another any anyhow anyone "
+        "anything anyway anywhere are around as at back be became because become becomes "
+        "becoming been before beforehand behind being below beside besides between beyond bill "
+        "both bottom but by call can cannot cant co con could couldnt cry de describe detail do "
+        "done down due during each eg eight either eleven else elsewhere empty enough etc even "
+        "ever every everyone everything everywhere except few fifteen fifty fill find fire "
+        "first five for former formerly forty found four from front full further get give go "
+        "had has hasnt have he hence her here hereafter hereby herein hereupon hers herself him "
+        "himself his how however hundred i ie if in inc indeed interest into is it its itself "
+        "keep last latter latterly least less ltd made many may me meanwhile might mill mine "
+        "more moreover most mostly move much must my myself name namely neither never "
+        "nevertheless next nine no nobody none noone nor not nothing now nowhere of off often "
+        "on once one only onto or other others otherwise our ours ourselves out over own part "
+        "per perhaps please put rather re same see seem seemed seeming seems serious several "
+        "she should show side since sincere six sixty so some somehow someone something "
+        "sometime sometimes somewhere still such system take ten than that the their them "
+        "themselves then thence there thereafter thereby therefore therein thereupon these they "
+        "thick thin third this those though three through throughout thru thus to together too "
+        "top toward towards twelve twenty two un under until up upon us very via was we well "
+        "were what whatever when whence whenever where whereafter whereas whereby wherein "
+        "whereupon wherever whether which while whither who whoever whole whom whose why will "
+        "with within without would yet you your yours yourself yourselves"
+    ).split()
+)
 
 
 class EmbeddingBackend:
@@ -30,71 +69,142 @@ class EmbeddingBackend:
 class _SparseRows:
     """The rows of a sparse matrix, each made dense only when it is read.
 
-    ``rows[i]`` is row ``i`` and ``rows[[i, j]]`` those rows, exactly as ``matrix.toarray()`` holds them, and a slice
-    is the rows it selects, still sparse. The whole dense matrix is sentences by vocabulary: for a long text with many
+    ``rows[i]`` is row ``i`` and ``rows[[i, j]]`` those rows, exactly as the dense matrix holds them, and a slice is
+    the rows it selects, still sparse. The whole dense matrix is sentences by vocabulary: for a long text with many
     distinct words (a 1 MB request to ``llmslim serve``'s fit, say) that is gigabytes, while the compressor only ever
     reads one chunk of sentences at a time.
+
+    The matrix is kept in CSR form: row ``r`` holds ``data[indptr[r]:indptr[r + 1]]`` in the columns
+    ``indices[indptr[r]:indptr[r + 1]]``. ``rows`` maps this view's positions to rows of that matrix, so a slice
+    shares the arrays.
     """
 
-    def __init__(self, matrix: Any) -> None:
-        self._matrix = matrix.tocsr()
+    def __init__(
+        self,
+        data: np.ndarray,
+        indices: np.ndarray,
+        indptr: np.ndarray,
+        columns: int,
+        rows: Optional[np.ndarray] = None,
+    ) -> None:
+        self._data = data
+        self._indices = indices
+        self._indptr = indptr
+        self._columns = columns
+        self._rows = np.arange(len(indptr) - 1) if rows is None else rows
 
     def __len__(self) -> int:
-        return int(self._matrix.shape[0])
+        return int(len(self._rows))
+
+    def _fill(self, out: np.ndarray, row: int) -> None:
+        start, end = self._indptr[row], self._indptr[row + 1]
+        out[self._indices[start:end]] = self._data[start:end]
 
     def __getitem__(self, index: Any) -> Any:
         if isinstance(index, slice):
-            return _SparseRows(self._matrix[index])
+            return _SparseRows(
+                self._data, self._indices, self._indptr, self._columns, self._rows[index]
+            )
         if isinstance(index, (int, np.integer)):
-            return self._matrix[int(index)].toarray()[0]
-        return self._matrix[index].toarray()
+            out = np.zeros(self._columns)
+            self._fill(out, int(self._rows[int(index)]))
+            return out
+        picked = self._rows[np.asarray(index, dtype=np.intp)]
+        out = np.zeros((len(picked), self._columns))
+        for position, row in enumerate(picked):
+            self._fill(out[position], int(row))
+        return out
 
     def dense(self) -> np.ndarray:
-        return self._matrix.toarray()
+        return self[np.arange(len(self._rows))]
+
+
+def _tfidf(texts: Sequence[str]) -> Optional[_SparseRows]:
+    """The TF-IDF matrix of ``texts``, exactly as ``TfidfVectorizer(stop_words="english").fit_transform`` gives it,
+    or ``None`` when no text has a word that is not a stop word (where scikit-learn raises "empty vocabulary").
+
+    Every step, and the order of every floating-point operation, follows scikit-learn so that the values match to
+    the last bit: lowercase; words of two or more word characters; English stop words dropped; each word counted per
+    text; columns are the words in sorted order; ``idf = ln((n + 1) / (df + 1)) + 1``; each count times its word's
+    idf; each row divided by its L2 norm, whose squares are added one at a time in the order scikit-learn stores the
+    row (the order in which its words were first seen in ``texts``).
+    """
+    vocabulary: Dict[str, int] = {}
+    first_seen: List[int] = []
+    counts: List[int] = []
+    indptr = [0]
+    for text in texts:
+        counter: Dict[int, int] = {}
+        for token in _TOKEN.findall(text.lower()):
+            if token in _ENGLISH_STOP_WORDS:
+                continue
+            index = vocabulary.setdefault(token, len(vocabulary))
+            counter[index] = counter.get(index, 0) + 1
+        for index in sorted(counter):
+            first_seen.append(index)
+            counts.append(counter[index])
+        indptr.append(len(first_seen))
+    if not vocabulary:
+        return None
+    column = np.empty(len(vocabulary), dtype=np.intp)
+    for position, term in enumerate(sorted(vocabulary)):
+        column[vocabulary[term]] = position
+    indices = column[np.asarray(first_seen, dtype=np.intp)]
+    data = np.asarray(counts, dtype=np.float64)
+
+    document_frequency = np.bincount(indices, minlength=len(vocabulary)).astype(np.float64)
+    document_frequency += 1.0
+    idf = np.full_like(document_frequency, fill_value=len(texts) + 1, dtype=np.float64)
+    idf /= document_frequency
+    np.log(idf, out=idf)
+    idf += 1.0
+    data *= idf[indices]
+
+    # One at a time, in stored order, as scikit-learn adds them; numpy's and the builtin sum() round differently.
+    squares = (data * data).tolist()
+    norms: List[float] = []
+    for row in range(len(indptr) - 1):
+        total = 0.0
+        for square in squares[indptr[row] : indptr[row + 1]]:
+            total += square
+        norms.append(math.sqrt(total) if total != 0.0 else 1.0)
+    data /= np.repeat(np.asarray(norms, dtype=np.float64), np.diff(indptr))
+    return _SparseRows(data, indices, np.asarray(indptr, dtype=np.intp), len(vocabulary))
 
 
 class TfidfEmbeddingBackend(EmbeddingBackend):
     """Lightweight, fully offline embedding backend using TF-IDF vectors.
 
-    This is the default backend. It requires no model downloads, is
-    fast (<1ms) even on large documents, and is fully deterministic.
+    This is the default backend. It requires no model downloads, is fast, fully deterministic, and needs nothing
+    beyond NumPy. Its vectors are exactly those of scikit-learn's ``TfidfVectorizer(stop_words="english")``.
     """
 
     name = "tfidf"
 
-    def __init__(self):
-        from sklearn.feature_extraction.text import TfidfVectorizer
-
-        self._vectorizer_cls = TfidfVectorizer
-
     def encode(self, texts: Sequence[str]) -> np.ndarray:
         texts = list(texts)
         if len(texts) < 2:
-            # TfidfVectorizer needs >= 2 documents for a meaningful
-            # vocabulary; pad with an empty string and drop it after.
-            padded = texts + [""]
-            try:
-                matrix = self._vectorizer_cls(stop_words="english").fit_transform(padded).toarray()
-            except ValueError:
+            # Two documents are needed for a meaningful idf; pad with an empty string and drop it after.
+            rows = _tfidf(texts + [""])
+            if rows is None:
                 return np.ones((len(texts), 1))
-            return matrix[: len(texts)]
+            return rows.dense()[: len(texts)]
 
-        rows = self._encode_rows(texts)
-        return rows if isinstance(rows, np.ndarray) else rows.dense()
+        encoded = self._encode_rows(texts)
+        return encoded if isinstance(encoded, np.ndarray) else encoded.dense()
 
-    def _encode_rows(self, texts: Sequence[str]) -> np.ndarray | _SparseRows:
+    def _encode_rows(self, texts: Sequence[str]) -> Union[np.ndarray, _SparseRows]:
         """:meth:`encode`, with the matrix kept sparse when it has two rows or more (see :class:`_SparseRows`), for
         the compressor, which reads a few rows at a time."""
         texts = list(texts)
         if len(texts) < 2:
             return self.encode(texts)
-        try:
-            matrix = self._vectorizer_cls(stop_words="english").fit_transform(texts)
-        except ValueError:
+        rows = _tfidf(texts)
+        if rows is None:
             # Empty vocabulary (e.g. all-stopword input): fall back to a
             # uniform embedding so downstream similarity math still works.
             return np.ones((len(texts), 1))
-        return _SparseRows(matrix)
+        return rows
 
 
 class SentenceTransformerEmbeddingBackend(EmbeddingBackend):

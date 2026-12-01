@@ -7,6 +7,10 @@ Quickstart:
     >>> print(result.detailed_summary())
 """
 
+from ._fit import fit_text
+from ._json_output import is_json, shorten_json
+from ._tool_output import TOOL_HINT, shorten_tool_output
+from ._warmup import warmup
 from .adapters import (
     generic_request,
     make_openai_agents_input_filter,
@@ -96,6 +100,12 @@ __all__ = [
     "get_mode",
     "compress_chat_messages",
     "compress_documents",
+    "fit_text",
+    "shorten_tool_output",
+    "TOOL_HINT",
+    "shorten_json",
+    "is_json",
+    "warmup",
     "estimate_cost_savings",
     "list_supported_models",
     "CostEstimate",

@@ -23,9 +23,10 @@ import copy
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Protocol, Tuple, Union
 
 from .._tool_output import shorten_tool_output
+from ..tokens import TokenCounter, _check_counter
 
 __all__ = [
     "COMPRESSIBLE_TOOLS",
@@ -58,6 +59,11 @@ class Policy:
         never: Tools whose output is never compressed, even if listed above.
         compress_json: Whether JSON output is compressed too. Off by default: agents given shortened JSON spent extra
             turns fetching the fields that were cut, and the run cost more.
+        token_counter: How tokens are counted: a model name or a function from text to a number of tokens (see
+            :func:`llmslim.tokens.token_counter_for`). The default, ``"claude"``, is LLMSlim's estimate for Claude
+            models, made to count high rather than low: the proxy rewrites Anthropic Messages API requests, and
+            tiktoken's ``cl100k_base`` counts well under what Claude does. ``min_tokens`` and ``min_keep`` are in
+            this counter's tokens.
     """
 
     min_tokens: int = 1500
@@ -67,12 +73,16 @@ class Policy:
     mcp: bool = False
     never: FrozenSet[str] = frozenset()
     compress_json: bool = False
+    token_counter: Union[TokenCounter, str] = "claude"
 
     def __post_init__(self) -> None:
         if self.min_tokens < 1 or self.min_keep < 1:
             raise ValueError("min_tokens and min_keep must be positive")
         if not 0.0 < self.keep_ratio < 1.0:
             raise ValueError("keep_ratio must be between 0 and 1")
+        if self.token_counter is None:
+            raise TypeError("token_counter must be a model name or a function, not None")
+        _check_counter(self.token_counter)  # TypeError here, not on every request
 
     def eligible(self, tool: Optional[str]) -> bool:
         if not tool or tool in self.never:
@@ -159,6 +169,7 @@ def compress_output(
         keep_ratio=policy.keep_ratio,
         min_keep=policy.min_keep,
         compress_json=policy.compress_json,
+        token_counter=policy.token_counter,
     )
 
 

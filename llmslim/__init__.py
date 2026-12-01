@@ -80,7 +80,13 @@ from .rewrite import (
 )
 from .runtime import ContextRuntime, ContextTrace, ModelInput, PreparedContext, RuntimeSession
 from .self_hosted import TransformersKVSession
-from .tokens import count_tokens, count_tokens_batch
+from .tokens import (
+    TokenCounter,
+    count_tokens,
+    count_tokens_batch,
+    token_counter_for,
+    use_token_counter,
+)
 
 __version__ = "0.12.0"
 
@@ -102,6 +108,9 @@ __all__ = [
     "MODEL_PRICING",
     "count_tokens",
     "count_tokens_batch",
+    "token_counter_for",
+    "use_token_counter",
+    "TokenCounter",
     "BaseRewriteProvider",
     "CallableProvider",
     "RewriteRequest",

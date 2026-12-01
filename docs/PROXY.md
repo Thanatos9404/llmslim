@@ -27,7 +27,7 @@ Code's traffic, which change without notice (see [API_STABILITY.md](API_STABILIT
 ## What it changes, and what it never touches
 
 - **Compressed:** output from `Bash`, `PowerShell`, `Grep`, `Glob`, `WebFetch`, `WebSearch` and `Monitor` when it is
-  longer than 1,500 tokens. MCP tools are opt-in, because some return live state the agent acts on, such as a browser
+  longer than 1,500 tokens ([Claude's tokens, estimated](#how-tokens-are-counted)). MCP tools are opt-in, because some return live state the agent acts on, such as a browser
   snapshot whose element refs it clicks. Add data tools one by one (`--tool mcp__github__list_issues`), or all of
   them (`--mcp`). Each output is cut to at most about 35% of its tokens (or 1,000 tokens, if that is larger), and
   collapsing repeated lines often takes it further: in our benchmark, shortened shell output kept 5% to 53% of its
@@ -65,6 +65,24 @@ tests/test_api.py::test_endpoint_412 PASSED [68%]
 tests/test_api.py::test_endpoint_699 PASSED [116%]
 === 1 failed, 700 passed in 41.27s ===
 ```
+
+## How tokens are counted
+
+The proxy counts tokens with [LLMSlim's Claude estimate](../README.md#5-token-budgets-for-the-model-you-use), which is
+made to count high rather than low. So `--min-tokens`, `--min-keep`, the numbers in the note at the top of a
+shortened output and `llmslim proxy stats` are all in Claude's tokens, estimated.
+
+- **This changed after 0.12,** which counted with tiktoken's `cl100k_base`. Claude counts more tokens for the same
+  text, and the estimate runs high on top of that: a test or build log counts about 1.9 times what it did. With the
+  same defaults, such output is now shortened from roughly 2.3 KB, where it took roughly 4.4 KB before, and at least
+  1,000 estimated tokens (roughly 1.6 KB) are kept. `--min-tokens 2900 --min-keep 1900` is close to the old cut-off.
+  Savings that `llmslim proxy stats` recorded before the upgrade stay in the old count, so a total across the
+  upgrade mixes the two.
+- **The measurements on this page were taken with the old count:** the benchmark below, and token numbers such as
+  the 10,545-token log, are `cl100k_base` tokens at the old thresholds. They have not been run again with the new
+  count.
+- In Python, `Policy(token_counter=...)` takes a model name or a function from text to a number of tokens;
+  `Policy(token_counter=llmslim.count_tokens)` counts as 0.12 did.
 
 ## What it does to a Claude Code bill
 
@@ -171,7 +189,7 @@ llmslim proxy stats --days 7 --price-per-mtok 3
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--min-tokens` | 1500 | Leave output at or below this alone. |
+| `--min-tokens` | 1500 | Leave output at or below this alone. In Claude's tokens, estimated (see [How tokens are counted](#how-tokens-are-counted)). |
 | `--keep-ratio` | 0.35 | Fraction of a long output to keep. |
 | `--min-keep` | 1000 | Never shrink output below this. |
 | `--tool` / `--never` | | Add a tool to compress, or exempt one (repeatable). |

@@ -10,16 +10,17 @@ and omitted spans are marked. Nothing here calls a model.
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 from ._fit import fit_text
 from ._json_output import is_json, shorten_json
-from .tokens import count_tokens
+from .tokens import TokenCounter, _with_token_counter, count_tokens
 
 SHELL_HINT = "Run a narrower command to see more."
 TOOL_HINT = "Call the tool again with a narrower request to see more."
 
 
+@_with_token_counter
 def shorten_tool_output(
     text: str,
     query: Optional[str] = None,
@@ -29,12 +30,15 @@ def shorten_tool_output(
     min_keep: int = 1000,
     hint: str = SHELL_HINT,
     compress_json: bool = False,
+    token_counter: Union[TokenCounter, str, None] = None,
 ) -> Optional[Tuple[str, int, int]]:
     """``(new_text, tokens_before, tokens_after)``, or ``None`` when ``text`` should be left as it is.
 
     Output at or below ``min_tokens`` is left alone. Longer output keeps about ``keep_ratio`` of its tokens, and never
     fewer than ``min_keep``, focused on ``query`` (the command or request that produced it) when given. JSON is left alone
-    unless ``compress_json`` is true.
+    unless ``compress_json`` is true. Every token number here is counted with ``token_counter`` when given (a model
+    name or a function from text to a number of tokens; see :func:`llmslim.tokens.token_counter_for`), otherwise
+    with the default count.
     """
     before = count_tokens(text)
     if before <= min_tokens:

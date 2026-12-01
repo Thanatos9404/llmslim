@@ -37,7 +37,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..focus import BM25, Unit, _query_terms, _rerank, rank, terms
 from ..tokenization import split_sentences
-from ..tokens import count_tokens
+from ..tokens import _cache_per_counter, count_tokens
 from . import _later
 from ._types import MemoryItem
 
@@ -277,9 +277,10 @@ def _prose(text: str, out: List[Segment], heading: str) -> str:
     return heading
 
 
-@lru_cache(maxsize=1 << 16)
+@_cache_per_counter(maxsize=1 << 16)
 def tokens_of(text: str) -> int:
-    """``count_tokens`` for the texts a search measures again and again (sentences, windows, labels)."""
+    """``count_tokens`` for the texts a search measures again and again (sentences, windows, labels), kept per
+    token counter."""
     return count_tokens(text)
 
 

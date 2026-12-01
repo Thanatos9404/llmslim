@@ -56,8 +56,9 @@ def _policy_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--min-tokens",
         type=int,
-        default=1500,
-        help="Leave tool output at or below this many tokens alone (default 1500).",
+        default=3000,
+        help="Leave tool output at or below this many tokens alone (default 3000). Tokens are counted as Claude "
+        "counts them, with an estimate that runs high: 3000 is about 1,500 tokens of tiktoken's cl100k_base.",
     )
     parser.add_argument(
         "--keep-ratio",
@@ -68,8 +69,8 @@ def _policy_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--min-keep",
         type=int,
-        default=1000,
-        help="Never shrink output below this many tokens (default 1000).",
+        default=2000,
+        help="Never shrink output below this many tokens (default 2000), counted the same way.",
     )
     parser.add_argument(
         "--tool",

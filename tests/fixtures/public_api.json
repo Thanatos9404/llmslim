@@ -128,6 +128,7 @@
         "--host": {
           "status": "experimental"
         },
+        "--model": {},
         "--path": {
           "status": "experimental"
         },
@@ -226,6 +227,7 @@
         "--memory-budget": {
           "status": "experimental"
         },
+        "--model": {},
         "--new-key": {
           "flag": true
         },
@@ -323,6 +325,7 @@
     "LLMSLIM_PORT",
     "LLMSLIM_PROXY_DB",
     "LLMSLIM_PROXY_UPSTREAM",
+    "LLMSLIM_QUIET_TOKENIZER",
     "LLMSLIM_RERANK_MODEL",
     "LLMSLIM_SCREEN",
     "LLMSLIM_UPSTREAM_API_KEY",
@@ -383,6 +386,17 @@
             "budget": {
               "default": 2000,
               "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "query": {
               "anyOf": [
@@ -495,6 +509,17 @@
             "budget": {
               "default": 2000,
               "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "query": {
               "type": "string"
@@ -887,9 +912,9 @@
           ],
           "kind": "class",
           "members": {
-            "compress": "method (text: str, target_ratio: float = 0.5, query: Optional[str] = None, strategy: str = 'extractive', provider: Optional[Any] = None, required_keywords: Optional[List[str]] = None, constraints: Optional[List[str]] = None, template_name: Optional[str] = None, context_role: Optional[Union[ContextRole, str]] = None) -> CompressionResult"
+            "compress": "method (text: str, target_ratio: float = 0.5, query: Optional[str] = None, strategy: str = 'extractive', provider: Optional[Any] = None, required_keywords: Optional[List[str]] = None, constraints: Optional[List[str]] = None, template_name: Optional[str] = None, context_role: Optional[Union[ContextRole, str]] = None, *, token_counter: Union[TokenCounter, str, None] = None) -> CompressionResult"
           },
-          "signature": "(embedding_backend: Optional[EmbeddingBackend | str] = None, max_chunk_tokens: int = 300, similarity_threshold: Optional[float] = None, min_tokens_for_compression: int = 40, weights: Optional[Dict[str, float]] = None, preserve_patterns: Optional[Sequence[str]] = None, mode: Optional[str] = None, detect_content: bool = False, context_role: Union[ContextRole, str] = ContextRole.GENERAL, selection: str = 'auto', relevance: Any = 'lexical')",
+          "signature": "(embedding_backend: Optional[EmbeddingBackend | str] = None, max_chunk_tokens: int = 300, similarity_threshold: Optional[float] = None, min_tokens_for_compression: int = 40, weights: Optional[Dict[str, float]] = None, preserve_patterns: Optional[Sequence[str]] = None, mode: Optional[str] = None, detect_content: bool = False, context_role: Union[ContextRole, str] = ContextRole.GENERAL, selection: str = 'auto', relevance: Any = 'lexical', token_counter: Union[TokenCounter, str, None] = None)",
           "status": "stable"
         },
         "ContextEdge": {
@@ -1415,6 +1440,16 @@
           "signature": "(runtime: ContextRuntime, session_id: str, _messages: list[Mapping[str, Any]] = <factory>, _lock: Optional[asyncio.Lock] = None, _lock_loop: Optional[asyncio.AbstractEventLoop] = None) -> None",
           "status": "stable"
         },
+        "TOOL_HINT": {
+          "kind": "data",
+          "status": "stable",
+          "type": "str"
+        },
+        "TokenCounter": {
+          "kind": "type alias",
+          "status": "stable",
+          "value": "Callable[[str], int]"
+        },
         "TransformersKVSession": {
           "bases": [
             "object"
@@ -1481,7 +1516,7 @@
         },
         "compress": {
           "kind": "function",
-          "signature": "(text: str, target_ratio: float = 0.5, query: Optional[str] = None, mode: Optional[str] = None, detect_content: bool = False, strategy: str = 'extractive', provider: Optional[Any] = None, required_keywords: Optional[List[str]] = None, constraints: Optional[List[str]] = None, template_name: Optional[str] = None, **kwargs) -> CompressionResult",
+          "signature": "(text: str, target_ratio: float = 0.5, query: Optional[str] = None, mode: Optional[str] = None, detect_content: bool = False, strategy: str = 'extractive', provider: Optional[Any] = None, required_keywords: Optional[List[str]] = None, constraints: Optional[List[str]] = None, template_name: Optional[str] = None, *, token_counter: Union[TokenCounter, str, None] = None, **kwargs) -> CompressionResult",
           "status": "stable"
         },
         "compress_chat_messages": {
@@ -1514,6 +1549,11 @@
           "signature": "(original_tokens: int, compressed_tokens: int, model: str = 'gpt-5', requests_per_day: int = 1000) -> CostEstimate",
           "status": "stable"
         },
+        "fit_text": {
+          "kind": "function",
+          "signature": "(text: str, budget: int, query: Optional[str] = None, *, token_counter: Union[TokenCounter, str, None] = None) -> str",
+          "status": "stable"
+        },
         "gemini_cached_content_request": {
           "kind": "function",
           "signature": "(prepared: PreparedContext, policy: CachePolicy, *, minimum_tokens: int = 2048) -> dict[str, Any]",
@@ -1532,6 +1572,11 @@
         "get_mode": {
           "kind": "function",
           "signature": "(name: str) -> OptimizationMode",
+          "status": "stable"
+        },
+        "is_json": {
+          "kind": "function",
+          "signature": "(text: str) -> bool",
           "status": "stable"
         },
         "list_modes": {
@@ -1599,9 +1644,34 @@
           "signature": "(prepared: PreparedContext) -> list[Dict[str, str]]",
           "status": "stable"
         },
+        "shorten_json": {
+          "kind": "function",
+          "signature": "(text: str, budget: int, query: Optional[str] = None, *, token_counter: Union[TokenCounter, str, None] = None) -> Optional[str]",
+          "status": "stable"
+        },
+        "shorten_tool_output": {
+          "kind": "function",
+          "signature": "(text: str, query: Optional[str] = None, *, min_tokens: int = 1500, keep_ratio: float = 0.35, min_keep: int = 1000, hint: str = 'Run a narrower command to see more.', compress_json: bool = False, token_counter: Union[TokenCounter, str, None] = None) -> Optional[Tuple[str, int, int]]",
+          "status": "stable"
+        },
+        "token_counter_for": {
+          "kind": "function",
+          "signature": "(model: str) -> TokenCounter",
+          "status": "stable"
+        },
+        "use_token_counter": {
+          "kind": "function",
+          "signature": "(counter: Union[TokenCounter, str, None]) -> Iterator[None]",
+          "status": "stable"
+        },
         "vllm_chat_request": {
           "kind": "function",
           "signature": "(prepared: PreparedContext, policy: CachePolicy, *, tenant_cache_salt: Optional[str] = None) -> dict[str, Any]",
+          "status": "stable"
+        },
+        "warmup": {
+          "kind": "function",
+          "signature": "() -> None",
           "status": "stable"
         }
       },
@@ -3213,7 +3283,7 @@
         },
         "fit_text": {
           "kind": "function",
-          "signature": "(text: str, budget: int, query: Optional[str] = None) -> str",
+          "signature": "(text: str, budget: int, query: Optional[str] = None, *, token_counter: Union[TokenCounter, str, None] = None) -> str",
           "status": "stable"
         },
         "main": {
@@ -3413,10 +3483,10 @@
             "delete_all": "method (*, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None) -> int",
             "get": "method (memory_id: str) -> Optional[MemoryItem]",
             "get_all": "method (*, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, since: Any = None, until: Any = None) -> List[MemoryItem]",
-            "search": "method (query: str, *, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, budget: Optional[int] = None, relevance: Any = None, since: Any = None, until: Any = None, standing_requests: Optional[bool] = None, coverage: Optional[str] = None, preferences: Optional[bool] = None, conflicts: Optional[bool] = None, explain: bool = False) -> MemoryContext",
+            "search": "method (query: str, *, user_id: Optional[str] = None, agent_id: Optional[str] = None, run_id: Optional[str] = None, budget: Optional[int] = None, relevance: Any = None, since: Any = None, until: Any = None, standing_requests: Optional[bool] = None, coverage: Optional[str] = None, preferences: Optional[bool] = None, conflicts: Optional[bool] = None, explain: bool = False, token_counter: Union[TokenCounter, str, None] = None) -> MemoryContext",
             "update": "method (memory_id: str, content: Optional[str] = None, *, metadata: Optional[Mapping[str, Any]] = None, screen: Optional[ScreenOption] = None) -> Optional[MemoryItem]"
           },
-          "signature": "(store: Union[MemoryStore, str, Path, None] = None, *, budget: int = 2000, relevance: Any = 'lexical', tz: tzinfo = <timezone>, stamp_format: str = '%Y-%m-%d (%a) %H:%M', date_format: Optional[str] = None, clock: Callable[[], datetime] = _utcnow, standing_requests: bool = True, coverage: str = 'auto', preferences: bool = True, conflicts: bool = True, screen: ScreenOption = True) -> None",
+          "signature": "(store: Union[MemoryStore, str, Path, None] = None, *, budget: int = 2000, relevance: Any = 'lexical', tz: tzinfo = <timezone>, stamp_format: str = '%Y-%m-%d (%a) %H:%M', date_format: Optional[str] = None, clock: Callable[[], datetime] = _utcnow, standing_requests: bool = True, coverage: str = 'auto', preferences: bool = True, conflicts: bool = True, screen: ScreenOption = True, token_counter: Union[TokenCounter, str, None] = None) -> None",
           "status": "stable"
         },
         "MemoryContext": {
@@ -4060,9 +4130,10 @@
             "min_keep": "attribute: int",
             "min_tokens": "attribute: int",
             "never": "attribute: FrozenSet[str]",
+            "token_counter": "attribute: Union[TokenCounter, str]",
             "tools": "attribute: FrozenSet[str]"
           },
-          "signature": "(min_tokens: int = 1500, keep_ratio: float = 0.35, min_keep: int = 1000, tools: FrozenSet[str] = frozenset({'Bash', 'Glob', 'Grep', 'Monitor', 'PowerShell', 'WebFetch', 'WebSearch'}), mcp: bool = False, never: FrozenSet[str] = frozenset(), compress_json: bool = False) -> None",
+          "signature": "(min_tokens: int = 3000, keep_ratio: float = 0.35, min_keep: int = 2000, tools: FrozenSet[str] = frozenset({'Bash', 'Glob', 'Grep', 'Monitor', 'PowerShell', 'WebFetch', 'WebSearch'}), mcp: bool = False, never: FrozenSet[str] = frozenset(), compress_json: bool = False, token_counter: Union[TokenCounter, str] = 'claude') -> None",
           "status": "experimental"
         },
         "ProxyStore": {
@@ -4248,6 +4319,11 @@
     },
     "llmslim.tokens": {
       "names": {
+        "TokenCounter": {
+          "kind": "type alias",
+          "status": "stable",
+          "value": "Callable[[str], int]"
+        },
         "count_tokens": {
           "kind": "function",
           "signature": "(text: str, model: Optional[str] = None) -> int",
@@ -4261,6 +4337,16 @@
         "get_active_token_counter_name": {
           "kind": "function",
           "signature": "() -> str",
+          "status": "stable"
+        },
+        "token_counter_for": {
+          "kind": "function",
+          "signature": "(model: str) -> TokenCounter",
+          "status": "stable"
+        },
+        "use_token_counter": {
+          "kind": "function",
+          "signature": "(counter: Union[TokenCounter, str, None]) -> Iterator[None]",
           "status": "stable"
         }
       },

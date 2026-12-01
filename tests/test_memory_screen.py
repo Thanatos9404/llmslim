@@ -571,6 +571,26 @@ def test_a_screen_can_be_set_for_the_memory_or_for_one_call():
         plain.add("x", user_id="a", screen="personal")  # type: ignore[arg-type]
 
 
+def test_the_screen_and_a_token_counter_work_together(tmp_path):
+    pytest.importorskip("starlette")
+    from llmslim import server
+
+    memory = Memory(screen=PERSONAL, token_counter="claude-sonnet-4-5")
+    added = memory.add(["PAN: ABCPX1234F", "The wifi password is kite-ember-42."], user_id="a")
+    assert [item.content for item in added] == [
+        "PAN: [REDACTED:in-pan]",
+        "The wifi password is [REDACTED:password].",
+    ]
+    found = memory.search("What is the wifi password?", user_id="a", token_counter=len)
+    assert "[REDACTED:password]" in found.text and "kite-ember-42" not in found.text
+    opened = server.open_memory(
+        str(tmp_path / "m.db"), budget=100, program="test", model="gpt-4o", screen=PRESETS["all"]
+    )
+    assert opened.token_counter == "gpt-4o" and opened.screen == PRESETS["all"]
+    assert opened.add("call 9876543210", user_id="a")[0].content == "call [REDACTED:long-number]"
+    opened.store.close()
+
+
 def test_a_refused_turn_is_not_stored_and_the_rest_of_the_call_is():
     store = InMemoryStore()
     memory = Memory(store, screen=Screen(refuse={"card", "private-key"}))

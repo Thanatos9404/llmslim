@@ -15,7 +15,13 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 from ..focus import Unit, _cached_terms, _query_terms, _stem
 from ..planning.scoring import lexical_relevance
 from ..rerank import resolve_relevance
-from ..tokens import count_tokens
+from ..tokens import (
+    TokenCounter,
+    _cache_per_counter,
+    _check_counter,
+    _with_own_token_counter,
+    count_tokens,
+)
 from . import _explain, _later, _screen, _turns
 from ._routing import (
     ADVICE,
@@ -237,7 +243,7 @@ def _sentences(content: str) -> List[str]:
     return out
 
 
-@lru_cache(maxsize=1 << 14)
+@_cache_per_counter(maxsize=1 << 14)
 def _requests_in(content: str) -> str:
     """The sentences of a user turn that make an explicit standing request (see ``_EXPLICIT``), each shown around
     its directive and cut to about ``_REQUEST_TOKENS``; empty when there is none."""
@@ -250,7 +256,7 @@ def _requests_in(content: str) -> str:
     return " ".join(made)
 
 
-@lru_cache(maxsize=1 << 14)
+@_cache_per_counter(maxsize=1 << 14)
 def _preferences_in(content: str) -> str:
     """The sentences of a user turn that state a preference (see ``_routing.PREFERENCE``) and are not requests,
     each shown around what states it and cut to about ``_PREFERENCE_TOKENS``; empty when there is none."""
@@ -317,7 +323,7 @@ def _focus_offset(sentence: str, query: str) -> int:
 
 # Keyed by the whole history text, so each entry keeps one history alive (8 of them at 1M tokens are about 32 MB);
 # every write makes a new history, so a long-running server gains nothing from more. (It was 64.)
-@lru_cache(maxsize=8)
+@_cache_per_counter(maxsize=8)
 def _document_tokens(document: str) -> int:
     return count_tokens(document)
 
@@ -581,6 +587,11 @@ class Memory:
             a :class:`~llmslim.memory.ScreenResult`, the text to store, or ``None`` to refuse the turn. ``False``
             stores text exactly as given, as 0.12 did. :meth:`add` and :meth:`update` take it for one call too.
             Screening is a fixed set of patterns: a safety net, not a guarantee that no secret is stored.
+        token_counter: How :meth:`search` counts tokens against its budget: a model name such as
+            ``"claude-sonnet-4-5"`` or ``"gpt-4o"`` (see :func:`llmslim.tokens.token_counter_for`), or a function
+            from text to a number of tokens. ``None`` (the default) counts with tiktoken's ``cl100k_base``, which
+            is not Claude's tokenizer: for a Claude model, name the model here, or a budget can come out well
+            over in the real prompt.
 
     Example:
         >>> from llmslim.memory import Memory
@@ -605,9 +616,11 @@ class Memory:
         preferences: bool = True,
         conflicts: bool = True,
         screen: ScreenOption = True,
+        token_counter: Union[TokenCounter, str, None] = None,
     ) -> None:
         if budget <= 0:
             raise ValueError("budget must be a positive number of tokens")
+        _check_counter(token_counter)
         if coverage not in _COVERAGE_MODES:
             raise ValueError(f"coverage must be one of {_COVERAGE_MODES}")
         _screen.check(screen)
@@ -632,6 +645,7 @@ class Memory:
         self.preferences = preferences
         self.conflicts = conflicts
         self.screen = screen
+        self.token_counter = token_counter
 
     # ------------------------------------------------------------------ writes
 
@@ -769,6 +783,7 @@ class Memory:
         """Every stored turn in a scope, oldest first."""
         return self.store.list(Scope(user_id, agent_id, run_id), **self._window(since, until))
 
+    @_with_own_token_counter
     def search(
         self,
         query: str,
@@ -785,6 +800,7 @@ class Memory:
         preferences: Optional[bool] = None,
         conflicts: Optional[bool] = None,
         explain: bool = False,
+        token_counter: Union[TokenCounter, str, None] = None,
     ) -> MemoryContext:
         """The part of a scope's history that answers ``query``, within ``budget`` tokens.
 
@@ -803,6 +819,9 @@ class Memory:
         ``explanation``: for every stored turn of the scope and every statement a section weighed, its pool, rank and
         score, the tokens it takes and its share of the budget, and whether it was kept whole, clipped or dropped,
         with the reason. The text and everything else are the same as without it.
+
+        ``token_counter`` (a model name or a function, as on :class:`Memory`) counts this one search; ``budget``,
+        ``tokens`` and ``history_tokens`` on the result are then in that counter's tokens.
         """
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be non-empty text")

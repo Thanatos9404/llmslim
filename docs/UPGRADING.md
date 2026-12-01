@@ -39,7 +39,13 @@ These commands work once 1.0.0rc1 is on PyPI. Until then, the main branch is wha
 | reaches a keyless `llmslim serve` or `llmslim proxy` by a name other than this machine's | it answers 403 | [Keyless servers answer only to this machine](#keyless-servers-answer-only-to-this-machine) |
 | handles errors from `llmslim serve` | a database outage is a 503, other failures a JSON 500 | [Errors from the servers](#errors-from-the-servers) |
 | stores more than 1,000 messages in one `POST /v1/memories` | it answers 400 and stores nothing | [Errors from the servers](#errors-from-the-servers) |
+| runs Claude Code through `llmslim wrap claude` or `llmslim proxy` | tool output is counted in Claude's tokens and the default thresholds are doubled, so the same output is shortened; `--min-tokens` and `--min-keep` you set yourself now mean Claude's tokens | [Token counts for Claude](#token-counts-for-claude) |
+| sends LLMSlim's output to a Claude model | nothing changes until you name the model; then a budget holds less text | [Token counts for Claude](#token-counts-for-claude) |
+| sends a Claude model name through the chat endpoint of `llmslim serve` | the memory budget is counted in Claude's tokens | [Token counts for Claude](#token-counts-for-claude) |
+| passes `model=` to `count_tokens` | the name now chooses the counter; 0.12 ignored it | [Token counts for Claude](#token-counts-for-claude) |
 | calls `fit` on text that compression can't shrink | the result is cut to the budget | [Fit stays within about 2% of its budget](#fit-stays-within-about-2-of-its-budget) |
+| calls `fit` on JSON | JSON with a list comes back as one compact line per item, not as a cut of the JSON text | [Fit reads JSON](#fit-reads-json) |
+| imports from `llmslim._fit`, `llmslim._tool_output` or `llmslim._json_output` | the functions are public in `llmslim` | [Tool-output functions are public](#tool-output-functions-are-public) |
 | catches `psycopg_pool.PoolTimeout` when a `postgresql://` store can't reach its server | psycopg's own error, within 10 seconds | [An unreachable Postgres fails sooner](#an-unreachable-postgres-fails-sooner) |
 
 ## Python 3.10 or newer
@@ -275,6 +281,101 @@ unchanged. Otherwise they compress it towards the budget and accept a result up 
 whole), the result is cut to the longest head that fits the budget itself. 0.12 returned such text whole, however
 far over the budget it was. If you need a hard ceiling, ask for 2% less: a budget of 1,960 for 2,000 tokens.
 
+## Fit reads JSON
+
+`POST /v1/context/fit`, the MCP tool `fit_context` and `fit_text` now check whether a text that is over its budget is
+JSON (one object or array, on one line or many). When it is, and it holds a list of three or more items (the document
+itself, or a list one or two keys inside it, such as `{"items": [...]}`), the result is no longer a cut of the JSON
+text. It is plain text:
+
+```text
+JSON list at .items: 300 items, one per line; the 1 related to the call are whole, the others show their short fields.
+Around the list: {"kind":"calendar#events","nextPageToken":"CiAKGjB"}
+{"id":"evt_0"}
+...
+{"id":"evt_217","summary":"Dentist appointment with Dr. Mehta","start":"2026-12-22T10:00:00+05:30", ..., "location":"Clinic 4B, Baner Road"}
+...
+```
+
+- **Every item stays** as one compact line with its short fields. The items related to `query` stay whole.
+- **Only when even the compact lines don't fit** are items dropped, from the middle, with a line that says how many
+  and names them.
+- **The budget holds as before:** at most 2% over, for any input.
+
+0.12 compressed such JSON as text, which for JSON on a single line kept its start and lost what came after. If you
+parsed the result of `fit` as JSON: it was not valid JSON before either, once anything was cut.
+
+**Unchanged:** text that is not JSON gives byte for byte what it gave before this change. That includes text that
+only starts like JSON, JSON Lines, JSON cut short, a JSON string or number, and JSON without a list of three or more
+items. Text that fits its budget comes back as it is, JSON or not. `shorten_tool_output` and the proxy still leave
+JSON alone unless `compress_json` is on.
+
+## Tool-output functions are public
+
+`fit_text`, `shorten_tool_output`, `TOOL_HINT`, `shorten_json`, `is_json` and the new `warmup` are exported from
+`llmslim` and stable from 1.0 ([API stability](API_STABILITY.md#stable)). If you imported them from the private
+modules, change the import. The private paths still work and give the same functions, but they are internal and can
+move in any release:
+
+```python
+# before
+from llmslim._fit import fit_text
+from llmslim._tool_output import TOOL_HINT, shorten_tool_output
+from llmslim._json_output import is_json, shorten_json
+
+# 1.0
+from llmslim import TOOL_HINT, fit_text, is_json, shorten_json, shorten_tool_output, warmup
+```
+
+Two edges are now defined. `shorten_json` raises `ValueError` for a budget that is not positive, as `fit_text` does.
+`shorten_tool_output` never raises for a `keep_ratio` or `min_keep` of zero or less: it aims for one token.
+
+## Token counts for Claude
+
+0.12 counted every token with tiktoken's `cl100k_base` (or about 4 characters per token without tiktoken) and its
+docs called that a close match for Claude. It is not: in one measurement on `claude-haiku-5-5`, a prompt held 1.4
+to 1.9 times the tokens `cl100k_base` counted, so a budget of 2,000 could put well over 3,000 real tokens in a Claude
+prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-for-the-model-you-use)).
+
+**What stays the same.** Without a model name or a counter, every count and every budget is what it was.
+`compress`, `Memory.search`, `fit_text`, `llmslim serve` and `llmslim mcp` do not guess the model.
+
+**What changes without you asking:**
+
+- **`count_tokens(text, model=...)` uses the name.** 0.12 accepted `model` and ignored it. Now a name with `claude`
+  or `anthropic` in it gets the Claude estimate (a larger number), and `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `gpt-5` and
+  later, the `o` series, `chatgpt-*`, `codex*` and `gpt-oss` get tiktoken's `o200k_base` (a slightly different
+  number). Any other name, `gpt-4`, `gpt-3.5` and Gemini included, counts as before. Drop the argument to keep the
+  old number.
+- **`llmslim wrap claude` and `llmslim proxy` count as Claude does, and cut where they did.** The same text
+  counts about twice as much, so the defaults are doubled to keep the cut-off of 0.12: `--min-tokens` is 3000
+  (it was 1500) and `--min-keep` is 2000 (it was 1000). The proxy shortens the same output it did, and the
+  published Claude Code benchmark still describes the default. Two things do change:
+  - a `--min-tokens` or `--min-keep` you pass yourself, or a `Policy(min_tokens=..., min_keep=...)` in Python, is
+    now in Claude's tokens: double the number to keep the cut-off you had;
+  - the notes at the top of a shortened output and `llmslim proxy stats` show about twice the numbers for the
+    same text ([PROXY.md](PROXY.md#how-tokens-are-counted)).
+- **The chat endpoint of `llmslim serve` counts its memory budget in Claude's tokens** when the request's `model`
+  is a Claude model. For a Claude model reached through an OpenAI-compatible gateway, `--memory-budget 1000` now
+  adds less recalled text. Other models are counted as before.
+
+**What changes when you name the model** (`token_counter="claude-sonnet-4-5"` in Python, `--model` on
+`llmslim serve` and `llmslim mcp`, `"model"` in a search or fit request or a `recall` or `fit_context` call):
+
+- **A budget holds fewer characters.** The Claude count is an estimate that runs high on ordinary English text,
+  on purpose, so that a budget is not exceeded: about 1.9 times the `cl100k_base` count. A search with `budget=2000`
+  returns about half the text it returned in 0.12, and that text is within 2,000 of Claude's tokens where the old
+  one was not. Raise the budget if you had sized it by trial against the old count.
+- **Token numbers are in that counter's tokens:** `context.tokens`, `context.history_tokens`,
+  `CompressionResult.original_tokens` and `compressed_tokens`, and `token_counter_used` reads `"claude-estimate"`.
+- **Search output differs** from the default count's, since less fits. Re-record tests that compare it.
+
+The estimate is not a bound: it was not measured on source code, on text outside the Latin alphabet or on other
+Claude models. Where the exact number matters, pass a function of your own as `token_counter`.
+
+The warning that tiktoken is unavailable is still logged once per process; `LLMSLIM_QUIET_TOKENIZER=1` now turns it
+off.
+
 ## Output that changes
 
 Which turns `Memory.search` keeps, and the text it returns, is output content, which a release may improve
@@ -297,13 +398,15 @@ Re-record any test that compares search output byte for byte.
 
 - **Stored memory.** SQLite files and Postgres tables written by 0.12 open in 1.0 as they are.
 - **Signatures.** Apart from the `date_format` and `screen` defaults, every change to a public signature adds a
-  keyword with a default: `Memory.search(..., explain=False)`, `MemoryContext.explanation`, `Memory(..., screen=True)`,
-  `Memory.add(..., screen=None)`, `Memory.update(..., screen=None)` and `create_app(..., allowed_hosts=None,
-  chat=None)`. `Memory.add` returns an `AddedTurns`, which is a list of the stored turns as before.
-- **MCP.** The tools of `llmslim mcp`, their input and output schemas and their hints are unchanged. The text
-  `remember` answers with says when a value was masked.
+  keyword with a default: `Memory.search(..., explain=False, token_counter=None)`,
+  `Memory(..., token_counter=None, screen=True)`, `Memory.add(..., screen=None)`, `Memory.update(..., screen=None)`,
+  `compress(..., token_counter=None)`, `ContextCompressor(..., token_counter=None)`, `MemoryContext.explanation`
+  and `create_app(..., allowed_hosts=None, chat=None)`. `Memory.add` returns an `AddedTurns`, which is a list of the
+  stored turns as before.
+- **MCP.** The tools of `llmslim mcp`, their output schemas and their hints are unchanged. `recall` and
+  `fit_context` gain one optional input, `model`. The text `remember` answers with says when a value was masked.
 - **HTTP and the command line.** Every route, request field and flag of 0.12 is still there. 1.0 adds routes, fields
-  and flags, and seven `LLMSLIM_*` environment variables.
+  and flags, and eight `LLMSLIM_*` environment variables.
 
 Some of what 1.0 adds is experimental and may change in a minor release: `llmslim proxy` and `llmslim wrap`, the chat
 endpoint of `llmslim serve`, and `llmslim mcp --transport http` ([API stability](API_STABILITY.md#experimental)).

@@ -5,10 +5,12 @@ backend (no model downloads required). If ``sentence-transformers`` is
 installed and a model can be downloaded, it is used automatically for
 higher-quality semantic embeddings.
 
-The TF-IDF backend is computed here with NumPy alone. It gives exactly the matrix that scikit-learn's
-``TfidfVectorizer(stop_words="english")`` gives (the same vocabulary, column order and float64 values, to the last
-bit), without importing scikit-learn: that import took 2 to 3 seconds and about 80 MB on the first compression in a
-process. ``tests/test_embeddings_tfidf.py`` checks the two against each other.
+The TF-IDF backend is computed here with NumPy alone. It gives the matrix that scikit-learn's
+``TfidfVectorizer(stop_words="english")`` gives (the same vocabulary, column order and float64 values), without
+importing scikit-learn: that import took 2 to 3 seconds and about 80 MB on the first compression in a process.
+On x86-64 the values are equal to the last bit. On Apple silicon they were seen to differ in their last digits,
+most likely because scikit-learn's compiled row norm rounds differently there.
+``tests/test_embeddings_tfidf.py`` checks the two against each other, and that compression keeps the same text.
 """
 
 from __future__ import annotations
@@ -152,7 +154,7 @@ class _SparseRows:
 
 
 def _tfidf(texts: Sequence[str]) -> Optional[_SparseRows]:
-    """The TF-IDF matrix of ``texts``, exactly as ``TfidfVectorizer(stop_words="english").fit_transform`` gives it,
+    """The TF-IDF matrix of ``texts``, as ``TfidfVectorizer(stop_words="english").fit_transform`` gives it,
     or ``None`` when no text has a word that is not a stop word (where scikit-learn raises "empty vocabulary").
 
     Every step, and the order of every floating-point operation, follows scikit-learn so that the values match to
@@ -209,7 +211,7 @@ class TfidfEmbeddingBackend(EmbeddingBackend):
     """Lightweight, fully offline embedding backend using TF-IDF vectors.
 
     This is the default backend. It requires no model downloads, is fast, fully deterministic, and needs nothing
-    beyond NumPy. Its vectors are exactly those of scikit-learn's ``TfidfVectorizer(stop_words="english")``.
+    beyond NumPy. Its vectors are those of scikit-learn's ``TfidfVectorizer(stop_words="english")``.
     """
 
     name = "tfidf"

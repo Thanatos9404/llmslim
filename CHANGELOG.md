@@ -533,8 +533,10 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
   MB with tiktoken).
   The backend now computes the vectors with NumPy alone, following scikit-learn step by step (the same tokens,
   stop words, vocabulary order, idf and row norms):
-  - the matrix equals scikit-learn's to the last bit on every corpus in `tests/test_embeddings_tfidf.py`, with
-    scikit-learn 1.9.1 and 1.7.2, and compression keeps the same sentences as with a scikit-learn backend;
+  - on x86-64 (Linux and Windows) the matrix equals scikit-learn's to the last bit on every corpus in
+    `tests/test_embeddings_tfidf.py`, with scikit-learn 1.9.1 and 1.7.2. On Apple silicon the values differ
+    in their last digits, most likely in scikit-learn's compiled row norm (the test allows one part in 10^12).
+    Compression keeps the same sentences as with a scikit-learn backend in the tests on every platform;
   - 5,023 compression, fit and tool-output results on 279 texts were compared between main and this change: the
     only ones that differ are the JSON documents that `fit` now reads as JSON (see Changed);
   - warm calls are no slower, and `import llmslim` takes what it took: the new public names load on first use;

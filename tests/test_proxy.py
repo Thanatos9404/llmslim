@@ -66,7 +66,8 @@ def test_new_long_output_is_compressed_once_and_marked(store):
     assert text.startswith("[LLMSlim shortened this tool output from")
     assert "test_rounding_0 FAILED" in text and "1 failed, 600 passed" in text
     assert report.compressed == 1 and report.replayed == 0 and report.saved > 0
-    assert report.tokens_after == count_tokens(text) and report.tools == {"Bash": 1}
+    # Counted as Claude counts (the proxy's default counter), not with tiktoken's cl100k_base.
+    assert report.tokens_after == count_tokens(text, model="claude") and report.tools == {"Bash": 1}
     assert store.get(block_key("c1", make_log()))[0] == text
 
 

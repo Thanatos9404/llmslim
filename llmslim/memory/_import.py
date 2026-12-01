@@ -21,7 +21,8 @@ from ._import_types import (
     ImportLimits,
     ImportReport,
 )
-from ._redact import redact as redact_text
+from ._screen import ScreenOption
+from ._screen import resolve as resolve_screen
 from ._types import MemoryItem, Scope
 from .mongo import MongoStore, is_mongodb_url
 from .postgres import PostgresStore, is_postgres_url
@@ -236,7 +237,7 @@ def import_history(
     include_tool_output: bool = False,
     dry_run: bool = False,
     strict: bool = False,
-    redact: bool = True,
+    redact: ScreenOption = True,
     limits: Optional[ImportLimits] = None,
     on_session: Optional[Callable[[ImportedSession], None]] = None,
 ) -> ImportReport:
@@ -248,9 +249,10 @@ def import_history(
     becomes a ``run_id`` and each message a turn with its original time. Only what the user and the assistant said is
     imported: reasoning ("thinking") never is, and tool calls and results only with ``include_tool_output``.
 
-    Importing is idempotent: each turn's id is derived from its source id (or, without one, from its content and
-    position in its session), so importing the same history again stores only what is new. Every file is untrusted
-    and read within ``limits``; see ``docs/IMPORT.md``. No model is called and nothing leaves the machine.
+    Importing is idempotent: each turn's id is derived from its source id (or, without one, from its content as
+    stored and its position in its session), so importing the same history again stores only what is new. Every file
+    is untrusted and read within ``limits``; see ``docs/IMPORT.md``. No model is called and nothing leaves the
+    machine.
 
     Args:
         source: The file or folder to read. ``~`` is expanded.
@@ -270,8 +272,15 @@ def import_history(
             exist is not created.
         strict: Stop with :class:`HistoryImportError` at the first malformed or oversized record, instead of
             skipping and counting it.
-        redact: Replace obvious credentials (API keys, AWS keys, private key blocks, bearer tokens, passwords in
-            URLs) with ``[REDACTED:<kind>]`` before anything is stored. Best-effort; see ``docs/IMPORT.md``.
+        redact: The screen every turn and title goes through before anything is stored, as ``screen`` is for
+            :class:`~llmslim.memory.Memory`. ``True`` (the default) replaces credentials and card numbers (API keys,
+            private key blocks, bearer tokens, passwords in URLs and after a label, PINs, one-time codes, card
+            numbers) with ``[REDACTED:<kind>]``. A :class:`~llmslim.memory.Screen` picks the kinds, adds personal
+            identifiers or refuses turns (counted as skipped, ``screened``); a function of the text works too.
+            ``False`` stores text as it is. It is this argument that applies, not the ``screen`` of a ``Memory``
+            passed as ``memory``. A turn with no id of its own in the source gets one from its text as stored, so
+            importing the same file again with a different screen can store such a turn a second time when the two
+            screens mask it differently. Best-effort; see ``docs/IMPORT.md``.
         limits: Size and nesting bounds on what is read; :class:`ImportLimits` has the defaults.
         on_session: Called with each :class:`ImportedSession` as it is done, for progress.
 
@@ -297,6 +306,7 @@ def import_history(
     if user_id is not None or agent_id is not None:
         Scope(user_id, agent_id)  # raises for an empty id
     start, end = _bound(since, "since"), _bound(until, "until")
+    screener = resolve_screen(redact)
     limits = limits or ImportLimits()
     path = Path(os.fspath(source)).expanduser()
     fmt = detect(path, limits) if format == "auto" else format
@@ -329,9 +339,11 @@ def import_history(
             owner = user_id or raw.user_id or DEFAULT_USER
             agent = agent_id or raw.agent_id
             title = raw.title
-            if redact and title:
-                title, found = redact_text(title)
-                redactions.update(found)
+            if screener is not None and title:
+                screened = screener(title)
+                redactions.update(screened.found)
+                # A refused title is left out; the session's turns are judged one by one.
+                title = screened.text
             base: Dict[str, Any] = {"source": fmt, "session": raw.key, **raw.metadata}
             if title:
                 base["title"] = title
@@ -350,9 +362,14 @@ def import_history(
                     left_out += 1
                     continue
                 text = turn.text
-                if redact:
-                    text, found = redact_text(text)
-                    redactions.update(found)
+                if screener is not None:
+                    screened = screener(text)
+                    redactions.update(screened.found)
+                    if screened.text is None:
+                        tally.skip("screened")
+                        left_out += 1
+                        continue
+                    text = screened.text
                 if not text.strip():
                     tally.skip("empty")
                     left_out += 1
@@ -364,6 +381,8 @@ def import_history(
                 if turn.source_id is not None:
                     parts: Tuple[str, ...] = (raw.id_scope, "id", turn.source_id)
                 else:
+                    # From the text as stored, never the text as read: an id made from a masked PIN or
+                    # one-time code would let anyone holding the store test guesses of it.
                     digest = _content_digest(turn.role, turn.raw_time, text)
                     occurrences[digest] += 1
                     parts = (raw.id_scope, "content", digest, str(occurrences[digest]))

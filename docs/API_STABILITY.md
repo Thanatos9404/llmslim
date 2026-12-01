@@ -86,20 +86,48 @@ and the attributes declared on the class (such as dataclass fields).
 
 | Module | What it holds |
 |---|---|
-| `llmslim` | Compression, context planning, the agent context runtime, cache planning, token counting and the rewrite engine |
-| `llmslim.memory` | `Memory`, its stores and result types |
+| `llmslim` | Compression, fitting text and tool output to a token budget, context planning, the agent context runtime, cache planning, token counting and the rewrite engine |
+| `llmslim.memory` | `Memory`, its stores and result types, and the screen (`Screen`, `ScreenResult`, `Screened`, `Finding`, `AddedTurns`) |
 | `llmslim.memory.compat` | `Mem0Memory`, the Mem0-compatible facade |
 | `llmslim.planning` | The adaptive context planner and its data model |
 | `llmslim.context` | Context sources and stores |
-| `llmslim.tokens` | Token counting |
+| `llmslim.tokens` | Token counting: `count_tokens`, `count_tokens_batch`, `token_counter_for`, `use_token_counter`, `TokenCounter`, `get_active_token_counter_name` |
 | `llmslim.tools` | Tool-schema contracts: canonical JSON, fingerprints, provider adapters, inspection |
 | `llmslim.mcp` | MCP catalog ingestion and contract-safe catalog planning |
-| `llmslim.mcp_server` | `build_server`, `fit_text` and the `llmslim mcp` entry point |
+| `llmslim.mcp_server` | `build_server`, `fit_text` (the same function as `llmslim.fit_text`) and the `llmslim mcp` entry point |
 | `llmslim.server` | `create_app` and the `llmslim serve` entry point (`ChatUpstream` and the `chat` argument of `create_app` are [experimental](#experimental)) |
 
 `llmslim` also exports three helpers for integrators that build their own context or caching on top of the planner:
 `render_context_item` renders an item in its provenance boundary exactly as the planner does, `rendered_token_count`
 counts the tokens of that rendering, and `compile_cache_plan` builds the cache plan for a prepared request.
+
+`llmslim` also exports the functions an agent runtime uses on long text and tool output. They are stable from 1.0:
+
+| Name | What it does |
+|---|---|
+| `fit_text(text, budget, query=None, *, token_counter=None)` | Fits any text to a token budget, at most 2% over. JSON with a list keeps every item of the list. The MCP tool `fit_context` and `POST /v1/context/fit` return what it returns. |
+| `shorten_tool_output(text, query=None, *, min_tokens=1500, keep_ratio=0.35, min_keep=1000, hint=..., compress_json=False, token_counter=None)` | Shortens one long tool output and puts a note in front of it. Returns `(new_text, tokens_before, tokens_after)`, or `None` to leave the output as it is. |
+| `TOOL_HINT` | The `hint` for `shorten_tool_output` when the output came from a tool call, not a shell command. |
+| `shorten_json(text, budget, query=None, *, token_counter=None)` | Shortens JSON with a list to about a budget, one item per line, or returns `None`. |
+| `is_json(text)` | Whether a text is one JSON object or array. |
+| `warmup()` | Pays the one-time costs of the first call (the token counter and lazy imports) ahead of time. |
+
+Each budget is counted with `token_counter` (a model name or a function; see Token counting below), else with
+the active counter. The promise covers their signatures, what they return (`None` included) and what they raise. What they keep, and how
+the shortened text and its note are worded, is output content: a minor release may improve it. Before 1.0 they were
+importable only from `llmslim._fit`, `llmslim._tool_output` and `llmslim._json_output`. Those paths still import the
+same functions, but they are internal, like every module whose name starts with `_`: import from `llmslim`.
+
+**Token counting.** What is stable is the interface: `count_tokens(text, model=...)`, the `token_counter` argument
+(a model name or a function from text to a number of tokens) wherever it appears, `use_token_counter`, and that a
+model name LLMSlim cannot place counts the default way and never raises. The numbers are output content, like the
+text a search returns:
+- which counter a model name gets may change in a minor release, when a provider ships a model on a new encoding
+  or LLMSlim learns to count a family it counted the default way;
+- the Claude count is an estimate, and a minor release may change it when it is measured again. It is made to
+  count high rather than low, and it stays at or above UTF-8 bytes / 2.1;
+- the names `get_active_token_counter_name()` and `CompressionResult.token_counter_used` report (`"tiktoken"`,
+  `"heuristic"`, `"claude-estimate"`, `"tiktoken:o200k_base"`, `"custom"`) may gain values.
 
 ### Integrations
 
@@ -194,6 +222,13 @@ server instructions are prompts for models: they may change in any minor release
 1.x release. If a release changes the schema, it upgrades the store when it opens it, and the CHANGELOG says so. An
 older release refuses a store with a newer schema rather than misreading it.
 
+**The screen.** The names of the kinds (`password`, `card`, `in-pan` and the others in
+[MEMORY.md](MEMORY.md#screening-what-is-stored)), the sets `Screen.DEFAULT`, `Screen.PERSONAL` and `Screen.ALL` as
+names, the `[REDACTED:<kind>]` mark and the fields of `Finding`, `Screened` and the `screened` list of
+`POST /v1/memories` are stable. Which text a kind recognises is output content: a minor release may teach a kind a
+new shape, stop it matching something that was not a secret, or add a kind to a set, and the CHANGELOG says so. A
+kind is not renamed or removed in a 1.x release.
+
 **Environment variables.**
 
 | Variable | Read by | Status |
@@ -202,7 +237,9 @@ older release refuses a store with a newer schema rather than misreading it.
 | `LLMSLIM_MCP_HOST`, `LLMSLIM_MCP_PORT`, `LLMSLIM_MCP_API_KEYS` | `llmslim mcp --transport http` | Experimental |
 | `LLMSLIM_MEMORY_DB` | `llmslim serve`, `llmslim mcp`, `llmslim import` | Stable |
 | `LLMSLIM_USER_ID`, `LLMSLIM_AGENT_ID` | `llmslim mcp`, `llmslim import` | Stable |
+| `LLMSLIM_SCREEN` | `llmslim serve`, `llmslim mcp`, `llmslim import` | Stable |
 | `LLMSLIM_RERANK_MODEL` | the cross-encoder reranker | Stable |
+| `LLMSLIM_QUIET_TOKENIZER` | token counting: `1` (or `true`, `yes`, `on`) turns off the one-time warning that tiktoken is unavailable | Stable |
 | `LLMSLIM_PROXY_DB`, `LLMSLIM_PROXY_UPSTREAM` | `llmslim proxy`, `llmslim wrap` | Experimental |
 | `LLMSLIM_UPSTREAM_URL`, `LLMSLIM_UPSTREAM_API_KEY` | the chat endpoint of `llmslim serve` | Experimental |
 | `LLMSLIM_<PREFIX>_REQUESTS_PER_MINUTE`, `_MAX_REQUESTS`, `_MAX_UNITS` | usage guards of the vendor integrations, with `<PREFIX>` one of `SARVAM_CHAT`, `SARVAM_TEXT`, `SARVAM_DOCUMENT`, `EXA` and `NEO4J` | Stable |

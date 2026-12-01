@@ -4,7 +4,7 @@
 JSON API mirrors :class:`llmslim.memory.Memory`:
 
 ====================================  =====================================================================
-``POST   /v1/memories``               store messages verbatim (``messages``, ``user_id``/``agent_id``/``run_id``)
+``POST   /v1/memories``               store messages verbatim, after the screen (``messages``, ``user_id``/``agent_id``/``run_id``)
 ``GET    /v1/memories``               list a scope's messages, oldest first (``?user_id=...&limit=&offset=``)
 ``GET    /v1/memories/{id}``          one message
 ``PATCH  /v1/memories/{id}``          correct its ``content`` or ``metadata``
@@ -23,6 +23,16 @@ Every ``/v1`` route needs ``Authorization: Bearer <key>`` when API keys are conf
 addressed to this machine by name (``localhost``, ``127.0.0.1``, ``[::1]``, or a host given with ``--allowed-host``)
 that no other web page sent, so a page the user opens can neither reach it through DNS rebinding nor post to it. Keys
 give full access to every scope, so call the server from your backend, never from a browser.
+
+What is stored goes through the memory's screen first (``--screen``, or the ``screen`` of the ``Memory`` given to
+:func:`create_app`): by default credentials and card numbers are stored as ``[REDACTED:<kind>]``. When the screen
+changed or refused a message, the answer to ``POST /v1/memories`` says so in ``screened``: kinds and positions, never
+the values. The screen is the server's; a request can't turn it off.
+
+Token budgets are counted with tiktoken's ``cl100k_base`` unless the server is started with ``--model`` or a search
+or fit request names a ``model``: then they are counted the way that model's family counts (see
+:func:`llmslim.tokens.token_counter_for`). Name the model for Claude, whose prompts hold more tokens than
+``cl100k_base`` counts.
 """
 
 from __future__ import annotations
@@ -62,8 +72,16 @@ from ._openai_chat import (
 from .memory import Memory
 from .memory._core import storage_target
 from .memory._errors import UNAVAILABLE_MESSAGE, store_unavailable
+from .memory._screen import PRESETS as SCREENS
+from .memory._screen import ScreenOption
 from .memory.mongo import _scrub, _url_secrets
-from .tokens import count_tokens
+from .tokens import (
+    TokenCounter,
+    count_tokens,
+    get_active_token_counter_name,
+    token_counter_for,
+    use_token_counter,
+)
 
 logger = logging.getLogger("llmslim.server")
 
@@ -78,6 +96,15 @@ MAX_MESSAGES = 1_000
 MIN_KEY_LENGTH = 16
 _SCOPE_KEYS = ("user_id", "agent_id", "run_id")
 _RELEVANCE = ("lexical", "semantic")
+# Longest model name a request may give to count its budget by; real names are far shorter.
+_MAX_MODEL_NAME = 200
+
+
+_MODEL_HELP = (
+    "Count token budgets the way this model does, such as claude-sonnet-4-5 or gpt-4o. Without it they are counted "
+    "with tiktoken's cl100k_base, which counts fewer tokens than Claude does: name the model when the text goes to "
+    "a Claude model. A name that is not recognised counts the default way."
+)
 
 
 def _missing_server_extra() -> ImportError:
@@ -143,6 +170,22 @@ def create_app(
                 400, "invalid_request", f"budget must be a whole number from 1 to {max_budget}"
             )
         return value
+
+    def counter_of(value: Any) -> Optional[TokenCounter]:
+        """The counter a request's ``model`` names, or ``None`` (the memory's own) when it names none."""
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip() or len(value) > _MAX_MODEL_NAME:
+            raise _HTTPError(
+                400,
+                "invalid_request",
+                f"model must be a model name of at most {_MAX_MODEL_NAME} characters",
+            )
+        return token_counter_for(value)
+
+    def counter_name(counter: Optional[TokenCounter]) -> str:
+        with use_token_counter(counter):
+            return get_active_token_counter_name()
 
     def endpoint(
         handler: Callable[[Request], Awaitable[Any]], status: int = 200
@@ -216,7 +259,11 @@ def create_app(
             metadata=metadata,
             **_scope(payload),
         )
-        return {"items": [item.to_dict() for item in items]}
+        stored: Dict[str, Any] = {"items": [item.to_dict() for item in items]}
+        screened = getattr(items, "screened", ())
+        if screened:  # what the screen masked or refused: kinds and positions, never the values
+            stored["screened"] = [entry.to_dict() for entry in screened]
+        return stored
 
     async def list_items(request: Request) -> Dict[str, Any]:
         query = request.query_params
@@ -289,6 +336,7 @@ def create_app(
             raise _HTTPError(
                 400, "invalid_request", "shares must be an object of a role and its share"
             )
+        counter = counter_of(payload.get("model"))
         context = await run_in_threadpool(
             lambda: memory.search(
                 payload.get("query", ""),
@@ -300,10 +348,14 @@ def create_app(
                 fill=fill,
                 min_relevance=floor,
                 shares=shares,
+                token_counter=counter,
                 **_scope(payload),
             )
         )
-        return context.to_dict()
+        found = context.to_dict()
+        if counter is not None:  # the request named a model: say how its tokens were counted
+            found["token_counter"] = counter_name(counter)
+        return found
 
     async def fit(request: Request) -> Dict[str, Any]:
         payload = await body(request)
@@ -313,12 +365,20 @@ def create_app(
         if query is not None and not isinstance(query, str):
             raise _HTTPError(400, "invalid_request", "query must be a string")
         budget = budget_of(payload.get("budget"), 2000)
-        fitted = await run_in_threadpool(fit_text, text, budget, query)
-        return {
-            "text": fitted,
-            "tokens": count_tokens(fitted),
-            "original_tokens": count_tokens(text),
-        }
+        named = counter_of(payload.get("model"))
+        counter = getattr(memory, "token_counter", None) if named is None else named
+        fitted = await run_in_threadpool(
+            lambda: fit_text(text, budget, query, token_counter=counter)
+        )
+        with use_token_counter(counter):
+            result = {
+                "text": fitted,
+                "tokens": count_tokens(fitted),
+                "original_tokens": count_tokens(text),
+            }
+            if named is not None:  # the request named a model: say how its tokens were counted
+                result["token_counter"] = get_active_token_counter_name()
+        return result
 
     async def info(request: Request) -> Dict[str, Any]:
         return {
@@ -514,6 +574,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--budget", type=int, default=2000, help="Default token budget for search (default 2000)."
     )
+    add_screen_argument(parser)
+    parser.add_argument("--model", default=None, metavar="MODEL", help=_MODEL_HELP)
     parser.add_argument(
         "--fill",
         action="store_true",
@@ -612,12 +674,54 @@ def search_defaults(args: argparse.Namespace, program: str) -> Dict[str, Any]:
     return {"fill": args.fill, "min_relevance": floor}
 
 
-def open_memory(db: str, *, budget: int, program: str, **options: Any) -> Memory:
-    """The memory at ``--db`` for a command that serves it, with ``options`` for :class:`~llmslim.memory.Memory`. A
-    store that can't be opened (the database is down, the credentials are wrong, its extra is not installed) ends
-    the command with a one-line error instead of a traceback, with the URL's password and secret options removed."""
+def add_screen_argument(parser: argparse.ArgumentParser) -> None:
+    """``--screen`` for a command that writes to memory (``llmslim serve``, ``llmslim mcp``, ``llmslim import``)."""
+    parser.add_argument(
+        "--screen",
+        choices=tuple(SCREENS),
+        default=None,
+        help="What is masked before a message is stored (env LLMSLIM_SCREEN). default: credentials and card numbers "
+        "(API keys, tokens, private keys, passwords and PINs after their label, one-time codes) become "
+        "[REDACTED:<kind>]. personal: also national and tax ids, bank codes and account numbers, payment handles. "
+        "all: also any run of nine or more digits. off: store text as given. Pattern matching, so a safety net and "
+        "not a guarantee.",
+    )
+
+
+def screen_from(name: Optional[str], environ: Mapping[str, str] = os.environ) -> ScreenOption:
+    """The screen ``--screen`` names, else the one ``LLMSLIM_SCREEN`` names, else the default one.
+
+    Raises:
+        ValueError: ``LLMSLIM_SCREEN`` is not one of the names.
+    """
+    chosen = name or environ.get("LLMSLIM_SCREEN", "").strip().lower() or "default"
+    if chosen not in SCREENS:
+        raise ValueError(f"LLMSLIM_SCREEN must be one of {', '.join(SCREENS)}, not {chosen!r}")
+    return SCREENS[chosen]
+
+
+def open_memory(
+    db: str,
+    *,
+    budget: int,
+    program: str,
+    model: Optional[str] = None,
+    screen: ScreenOption = True,
+    **options: Any,
+) -> Memory:
+    """The memory at ``--db`` for a command that serves it. A store that can't be opened (the database is down, the
+    credentials are wrong, its extra is not installed) ends the command with a one-line error instead of a traceback,
+    with the URL's password and secret options removed. ``model`` (``--model``) names the model whose tokens budgets
+    are counted in; ``None`` for the default count. ``options`` are further options of
+    :class:`~llmslim.memory.Memory` (``search_defaults``)."""
     try:
-        return Memory(storage_target(db), budget=budget, **options)
+        return Memory(
+            storage_target(db),
+            budget=budget,
+            token_counter=model or None,
+            screen=screen,
+            **options,
+        )
     except Exception as error:
         message = f"{type(error).__name__}: {error}"
         if "://" in db:
@@ -647,6 +751,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         keys = api_keys_from(args.api_key)
         chat = chat_upstream_from(args)
+        screen = screen_from(args.screen)
     except ValueError as error:
         raise SystemExit(str(error)) from error
     if not keys and not is_loopback(args.host):
@@ -659,7 +764,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except ImportError as error:  # pragma: no cover - exercised only without the extra
         raise _missing_server_extra() from error
     app = create_app(
-        open_memory(args.db, budget=args.budget, program="llmslim serve", **defaults),
+        open_memory(
+            args.db,
+            budget=args.budget,
+            program="llmslim serve",
+            model=args.model,
+            screen=screen,
+            **defaults,
+        ),
         api_keys=keys,
         allowed_hosts=allowed_hosts_from(args.allowed_host),
         chat=chat,

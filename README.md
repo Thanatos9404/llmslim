@@ -148,7 +148,7 @@ Two of the six sentences are dropped; the invoice number, amounts, plan change,
 and refund request are kept. The default extractive mode only selects sentences
 from your input, so the same input always gives the same output. The base install
 estimates tokens at about 4 characters per token and prints a one-line warning
-saying so. With `pip install "llmslim[fast-tokens]"`, tokens are counted with
+saying so (`LLMSLIM_QUIET_TOKENIZER=1` turns the warning off). With `pip install "llmslim[fast-tokens]"`, tokens are counted with
 tiktoken instead: on this input the same four sentences are kept, and the count
 reads `107 -> 72 tokens (32.7% fewer)`.
 
@@ -340,7 +340,7 @@ Modern LLM systems suffer from the **Context Window Dilemma**:
 
 | Pillar | How LLMSlim Solves It |
 | :--- | :--- |
-| **🏎️ Ultra-Low Overhead** | Pure Python + NumPy/Scikit-learn. Median **0.026 ms** per sample (p95 1.889 ms) in the 24-sample, mostly short-text [Phase 2 evaluation](benchmarks/reports/latest.md), with no model calls on the default path. Longer inputs take longer. |
+| **🏎️ Ultra-Low Overhead** | Pure Python + NumPy on the default path. Median **0.026 ms** per sample (p95 1.889 ms) in the 24-sample, mostly short-text [Phase 2 evaluation](benchmarks/reports/latest.md), with no model calls on the default path. Longer inputs take longer, and so does the first call in a process: see [Cold start](#cold-start). |
 | **🔒 Deterministic by Default** | The default extractive mode only selects sentences from your input, so output is reproducible and contains no generated text. It can still drop a fact you need, so check results for your use case. Rewrite and hybrid modes call your own LLM. |
 | **🛡️ Provenance Security** | `ContextRole` hierarchy isolates untrusted RAG/tool text so prompt injections cannot escalate to `system` priority. |
 | **🧩 Contract-Safe Tool Schemas** | Canonical JSON normalization, SHA-256 contract fingerprints, and zero execution rewrites for agent tooling. |
@@ -610,6 +610,116 @@ Every rewrite is validated for structure, instruction retention, entity retentio
 and similarity. If a hybrid rewrite fails validation, LLMSlim returns the extractive
 result instead and reports why in `rewrite_metadata.failure_reasons`.
 
+### 5. Token Budgets for the Model You Use
+
+By default LLMSlim counts tokens with tiktoken's `cl100k_base` (or estimates about 4 characters per token when
+tiktoken is not installed). That is an OpenAI encoding, not every model's tokenizer. Claude counts more tokens for
+the same text: in one measurement on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens `cl100k_base`
+counted, so a budget counted the default way came out well over it. Name the model, and tokens are counted the way
+its family counts:
+
+```python
+from llmslim import compress, count_tokens, plan_context, use_token_counter
+from llmslim.memory import Memory
+
+count_tokens(text, model="claude-sonnet-4-5")
+compress(text, target_ratio=0.5, token_counter="claude-sonnet-4-5")
+
+memory = Memory("memory.db", token_counter="claude-sonnet-4-5")   # every search of this memory
+memory.search(question, user_id="asha", budget=1500)
+memory.search(question, user_id="asha", budget=1500, token_counter="gpt-4o")   # or one search
+
+with use_token_counter("claude-sonnet-4-5"):   # everything else: the planner, the framework integrations
+    plan = plan_context(messages=messages, documents=documents, query=question)
+```
+
+| Model name | Counted with |
+|---|---|
+| has `claude` or `anthropic` in it | LLMSlim's Claude estimate (below) |
+| `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `gpt-5` and later, `o1`, `o3`, `o4-mini`, `chatgpt-*`, `codex*`, `gpt-oss` | tiktoken's `o200k_base` (the default count when it can't be loaded) |
+| any other name: `gpt-4`, `gpt-3.5`, Gemini, open models, a name LLMSlim does not know | the default count, as before |
+
+Case and provider prefixes (`openai/`, `anthropic/`, `azure/`, `us.anthropic.`, `ft:`) don't matter, and a name
+LLMSlim cannot place never raises. `compress`, `ContextCompressor`, `compress_documents`, `compress_chat_messages`,
+`Memory` and `Memory.search` take `token_counter`; `llmslim serve` and `llmslim mcp` take `--model`, and a search or
+fit request, or a `recall` or `fit_context` call, can name a `model` of its own. `use_token_counter` covers the rest
+for the thread or task it runs in.
+
+**The Claude estimate.** Anthropic publishes no tokenizer to run locally, so LLMSlim estimates, and the estimate is
+made to count high rather than low:
+- ASCII letters and white space count 1/2.1 of a token for each byte; every other ASCII character (a digit, a
+  punctuation mark) counts one token; a character outside ASCII counts 1, 2 or 4 tokens by its length in UTF-8.
+- It is never below UTF-8 bytes / 2.1. That ratio did not count low in 731 checks against Anthropic's token counting
+  endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count in full
+  because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON,
+  code and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and
+  never counted low in those checks.
+- It is an estimate, not a bound. It was not measured on source code, on text outside the Latin alphabet or on other
+  Claude models, and a long random string (base64, a key) can still count low.
+- It runs high on ordinary English text, on purpose, so that a budget is not exceeded. So a budget of 2,000 holds
+  about half the characters it did, and fewer real tokens than 2,000.
+
+**Your own counter.** Wherever a model name goes, a function from text to a number of tokens goes too, such as the
+tokenizer of an open model:
+
+```python
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-3.3-70B-Instruct")
+
+def llama_tokens(text: str) -> int:
+    return len(tokenizer.encode(text, add_special_tokens=False))
+
+context = memory.search(question, user_id="asha", budget=1500, token_counter=llama_tokens)
+```
+
+The function must give the same number for the same text, and counts are cached for each function, so pass the same
+function each time, not a new `lambda` per call. A search counts hundreds of small pieces, so a function that calls
+a provider's token counting endpoint for each one is slow: use such a function to check a finished prompt, not as
+the counter.
+
+Without tiktoken, the first default count logs one warning for the process. `LLMSLIM_QUIET_TOKENIZER=1` turns it
+off.
+
+---
+
+### 6. Fit Text and Tool Output for an Agent
+
+The functions the MCP server, `llmslim serve` and the proxy use on long text are public, for an agent runtime that
+calls them itself:
+
+```python
+import llmslim
+from llmslim import TOOL_HINT, fit_text, shorten_tool_output
+
+llmslim.warmup()  # optional, at start-up: pays the first call's one-time costs now
+
+# Any text to a token budget, at most 2% over: a document, a log, JSON.
+context = fit_text(long_text, 2000, query="Why did the nightly backup fail?")
+
+# One tool output, shortened once when it arrives, with a note that tells the model so.
+shortened = shorten_tool_output(tool_output, query="backup status", hint=TOOL_HINT)
+if shortened is not None:  # None: short enough already, or JSON, which is left alone by default
+    tool_output, tokens_before, tokens_after = shortened
+```
+
+- **`fit_text(text, budget, query=None, *, token_counter=None)`** returns text that fits as it is. Logs keep their errors and mark what was
+  left out, and prose keeps the parts that answer the query, in order. JSON with a list (even on a single line) keeps
+  every item of the list as one compact line and the items that match the query whole, so a fact deep inside an API
+  response survives. The MCP tool `fit_context` and `POST /v1/context/fit` return the same text.
+- **`shorten_tool_output(text, query=None, ...)`** leaves output of 1,500 tokens or fewer alone and keeps about 35%
+  of longer output, never aiming below 1,000 tokens. Pass `compress_json=True` to shorten JSON too, which uses
+  `shorten_json(text, budget, query=None)`. `is_json(text)` says whether a text is one JSON object or array.
+- **Without a query, JSON keeps short fields, not meaning.** When the compact lines don't fit the budget, each item
+  is reduced to its identifying fields (`id`, `name`, `title`, `status`, dates and the like), and then items are
+  dropped from the middle, by name. Pass the question or the tool call as `query` to keep the items it is about.
+- **Budgets in your model's tokens.** `fit_text`, `shorten_tool_output` and `shorten_json` take `token_counter`
+  (a model name such as `"claude-sonnet-4-5"`, or a function), as in
+  [the section above](#5-token-budgets-for-the-model-you-use). JSON is counted with it too.
+- **Nothing here calls a model.** The same input and options always give the same text.
+
+The first call in a process is slower than the rest: see [Cold start](#cold-start).
+
 ---
 
 ## Coding agents: `llmslim wrap claude`
@@ -624,6 +734,9 @@ pages get paid for again and again, and they add to the context that Claude Code
   stays valid.
 - Output of Claude Code's own `Read`, `Edit` and `Write` tools is never touched. A file printed through the shell
   (`cat`, `head`) counts as shell output.
+- It counts tokens as Claude does, with [LLMSlim's Claude estimate](#5-token-budgets-for-the-model-you-use). Its
+  default thresholds were raised to match, so it shortens the same output it did in 0.12
+  ([docs/PROXY.md](docs/PROXY.md#how-tokens-are-counted)).
 
 `llmslim wrap` and `llmslim proxy` are experimental: they may change in a minor release
 ([API stability](docs/API_STABILITY.md#experimental)).
@@ -671,7 +784,9 @@ The memory server runs with `uvx`, so it needs [uv](https://docs.astral.sh/uv/).
 ## Memory for agents, with no LLM in the loop
 
 `llmslim.memory` stores every turn verbatim and selects, at read time, the turns that answer a question within a
-token budget. There is no extraction model on the way in and no model call on the way out.
+token budget. There is no extraction model on the way in and no model call on the way out. Credentials and card
+numbers are masked before a turn is stored (a pattern screen, a safety net and not a guarantee; see
+[Screening what is stored](docs/MEMORY.md#screening-what-is-stored)).
 
 ```python
 from llmslim.memory import Memory
@@ -681,6 +796,10 @@ memory.add([{"role": "user", "content": "I'm allergic to peanuts."}], user_id="a
 context = memory.search("Am I allergic to anything?", user_id="asha", budget=1500)
 print(context.text)  # put it in the prompt as untrusted data
 ```
+
+The budget is counted with tiktoken's `cl100k_base` unless you name the model. For a Claude model, use
+`Memory("memory.db", token_counter="claude-sonnet-4-5")`: Claude counts more tokens for the same text
+([token budgets](#5-token-budgets-for-the-model-you-use)).
 
 On BEAM's 1M-token conversations (held-out, run once), `Memory.search` with its reranker scored on par with Mem0 at
 2,500 and 10,000 tokens (+1.2 and +0.6 points, neither significant), 60x and 28.6x cheaper per 1,000 questions at
@@ -1025,6 +1144,63 @@ was not run without both explicit opt-in and credentials.
 
 ---
 
+### Cold start
+
+The latency figures in this README are for a warm process. The first call in a new process also pays for
+one-time work. Up to 0.12.0 that was mostly importing scikit-learn and SciPy for the default TF-IDF vectors,
+which took seconds and about 80 MB. The default path no longer imports them: it computes the same vectors
+with NumPy. What is left is loading the token counter and a few modules, and `llmslim.warmup()` pays that
+ahead of time, at start-up.
+
+**`pip install llmslim` (tokens are estimated):**
+
+| | Before (main at 3d2ee37) | Now |
+|---|---|---|
+| First `compress` | 2,269 (2,197 to 2,453) ms | 48 (46 to 54) ms |
+| First `compress` with a query | 2,189 (2,145 to 2,511) ms | 22 (21 to 26) ms |
+| First `fit_text` | 2,214 (2,163 to 2,493) ms | 47 (45 to 79) ms |
+| First `shorten_tool_output` | 2,186 (2,148 to 2,451) ms | 49 (45 to 87) ms |
+| The same `fit_text` call, warm | 33 (32 to 39) ms | 32 (32 to 44) ms |
+| Memory (RSS) after `import llmslim` | 39 (38 to 40) MB | 39 (38 to 40) MB |
+| Memory (RSS) after the first `fit_text` | 123 (121 to 124) MB | 41 (41 to 41) MB |
+| `llmslim.warmup()` | not available | 21 (21 to 36) ms |
+| First `fit_text` after `warmup()` | not available | 34 (32 to 47) ms |
+
+**With tiktoken (`llmslim[fast-tokens]`, and the `mcp`, `server` and `proxy` extras), which loads its
+encoding on the first count:**
+
+| | Before (main at 3d2ee37) | Now |
+|---|---|---|
+| First `compress` | 2,309 (2,282 to 2,420) ms | 149 (146 to 155) ms |
+| First `compress` with a query | 2,258 (2,219 to 2,360) ms | 123 (121 to 148) ms |
+| First `fit_text` | 2,294 (2,265 to 2,323) ms | 166 (162 to 173) ms |
+| First `shorten_tool_output` | 2,294 (2,260 to 2,433) ms | 172 (168 to 183) ms |
+| The same `fit_text` call, warm | 53 (53 to 55) ms | 53 (53 to 55) ms |
+| Memory (RSS) after `import llmslim` | 39 (38 to 40) MB | 39 (38 to 40) MB |
+| Memory (RSS) after the first `fit_text` | 156 (156 to 157) MB | 75 (74 to 76) MB |
+| `llmslim.warmup()` | not available | 122 (120 to 123) ms |
+| First `fit_text` after `warmup()` | not available | 53 (53 to 57) ms |
+
+- **How it was measured.** Each cell is the median (lowest to highest) of 12 new Python processes, one
+  function per process, with the two versions run in turn. `compress` shortens 160 sentences of prose to half;
+  `fit_text` and `shorten_tool_output` take a 1,500-line log. The first-call time includes every import the
+  call triggers. [`benchmarks/cold_start.py`](benchmarks/cold_start.py) is the script:
+  `python -m benchmarks.cold_start --compare <another checkout>`, with `--no-tiktoken` for the first table.
+- **The machine.** A laptop: 13th Gen Intel Core i5-13420H (8 cores, 12 threads), 16 GB of memory, Windows 11,
+  Python 3.12.5, NumPy 2.5.5, scikit-learn 1.9.1, with the files already in the operating system's cache.
+  Expect other numbers on other hardware, and a slower first call when the files are read from disk for the
+  first time. In an earlier run with the laptop busy, the first call took 2.3 to 9 s before and 0.03 to 0.4 s now.
+- **`import llmslim` itself is unchanged:** a median of 411 ms before and 406 ms now in 12 processes that only
+  import it, and 447 ms and 448 ms in a separate run of 80 new processes each, taken in turn.
+  The new public names load on first use.
+- **With NLTK installed (the `nlp` and `all` extras), the first call is still slow.** Sentence splitting tries
+  NLTK first, and `import nltk` loads scikit-learn and SciPy itself: 3.7 s on this laptop. The tables are for an
+  environment without NLTK. `llmslim.warmup()` pays that import at start-up too.
+- **Still paid on first use, outside this table:** `llmslim.memory` (its first search), and any embedding or
+  reranking model you opt into. `rank_tools` (experimental) and the rewrite validator still import
+  scikit-learn when they are called.
+
+---
 ## 🖥️ Command-Line Interface (CLI)
 
 Compress files, streams, or prompts directly from your terminal:

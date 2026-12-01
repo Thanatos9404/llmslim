@@ -525,10 +525,10 @@ def test_recalled_text_is_framed_as_data_even_when_it_says_otherwise(client, fak
 
 
 def test_one_users_memory_never_reaches_another(client, fake, memory):
-    memory.add("My bank PIN is 4921.", user_id="asha")
+    memory.add("My locker number is 4921.", user_id="asha")
     memory.add("I prefer morning appointments.", user_id="asha", agent_id="frontdesk")
-    memory.add("My bank PIN is 7777.", user_id="ravi")
-    question = [{"role": "user", "content": "What is my bank PIN? Do I prefer mornings?"}]
+    memory.add("My locker number is 7777.", user_id="ravi")
+    question = [{"role": "user", "content": "What is my locker number? Do I prefer mornings?"}]
     post(client, question, headers={"X-LLMSlim-User-Id": "ravi"})
     assert "7777" in json.dumps(fake.last) and "4921" not in json.dumps(fake.last)
     post(client, question, user="ravi")  # the OpenAI user field selects the same scope

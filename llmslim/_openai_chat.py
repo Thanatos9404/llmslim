@@ -48,6 +48,8 @@ from .memory._core import _text_of
 from .memory._import_reader import too_deep
 from .planning.candidates import render_context_item
 from .planning.models import ContextItem, ContextKind
+from .tokens import _CLAUDE as _CLAUDE_COUNTER
+from .tokens import token_counter_for
 
 logger = logging.getLogger("llmslim.server")
 
@@ -179,6 +181,7 @@ class _Plan:
     latest_user: Optional[int]  # index of the latest user message
     user_text: str
     new_turn: bool  # the latest user message is the last message
+    model: Optional[str] = None  # the model the request names, when it is a Claude model
 
 
 def _scope_id(value: Any, name: str, *, header: bool) -> Optional[str]:
@@ -277,6 +280,15 @@ def _budget(headers: Mapping[str, str], default: int, max_budget: int) -> int:
     return int(value)
 
 
+def _counted_model(model: Any) -> Optional[str]:
+    """``model`` when it names a Claude model, so the memory budget is counted in Claude's tokens (an estimate that
+    needs no tokenizer file). ``None`` for any other name: the memory's own counter then applies, and a request
+    never makes the server fetch another tokenizer."""
+    if not isinstance(model, str) or len(model) > 200:
+        return None
+    return model if token_counter_for(model) is _CLAUDE_COUNTER else None
+
+
 def plan_request(
     payload: Mapping[str, Any],
     headers: Mapping[str, str],
@@ -304,6 +316,7 @@ def plan_request(
         latest_user=latest,
         user_text=user_text,
         new_turn=latest is not None and latest == len(messages) - 1,
+        model=_counted_model(payload.get("model")),
     )
 
 
@@ -363,6 +376,7 @@ def search_memory(memory: Memory, plan: _Plan, messages: Sequence[Mapping[str, A
         budget=plan.budget,
         user_id=plan.scope.get("user_id"),
         agent_id=plan.scope.get("agent_id"),
+        token_counter=plan.model,
     )
 
 
@@ -817,9 +831,10 @@ class ChatRelay:
             if reply.strip():
                 turns.append({"role": "assistant", "content": reply})
             if turns:
+                scope: Dict[str, Any] = dict(plan.scope)  # the ids; the memory's own screen applies
                 try:
                     await run_in_threadpool(
-                        self.memory.add, turns, metadata=_STORED_METADATA, **plan.scope
+                        self.memory.add, turns, metadata=_STORED_METADATA, **scope
                     )
                 except Exception as error:  # the answer already went out; never fail it now
                     logger.warning("chat: could not store the turn (%s)", type(error).__name__)

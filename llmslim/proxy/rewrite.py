@@ -23,9 +23,10 @@ import copy
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Protocol, Tuple, Union
 
 from .._tool_output import shorten_tool_output
+from ..tokens import TokenCounter, _check_counter
 
 __all__ = [
     "COMPRESSIBLE_TOOLS",
@@ -48,9 +49,11 @@ class Policy:
     """Which tool output is compressed, and how far.
 
     Args:
-        min_tokens: Output at or below this many tokens is left alone.
+        min_tokens: Output at or below this many tokens is left alone. The default, 3000 of Claude's tokens as
+            ``token_counter`` estimates them, is where 0.12 cut: 1,500 tokens of tiktoken's ``cl100k_base``.
         keep_ratio: Fraction of the tokens to keep when output is compressed.
-        min_keep: Never shrink output below this many tokens.
+        min_keep: Never shrink output below this many tokens. The default, 2000, is 0.12's 1,000 ``cl100k_base``
+            tokens.
         tools: Built-in tools whose output may be compressed. Output from any other tool is never touched.
         mcp: Whether every MCP tool's output (``mcp__server__tool``) may be compressed too. Off by default: some MCP
             tools return live state the agent acts on, such as a browser page snapshot whose element refs it clicks.
@@ -58,21 +61,31 @@ class Policy:
         never: Tools whose output is never compressed, even if listed above.
         compress_json: Whether JSON output is compressed too. Off by default: agents given shortened JSON spent extra
             turns fetching the fields that were cut, and the run cost more.
+        token_counter: How tokens are counted: a model name or a function from text to a number of tokens (see
+            :func:`llmslim.tokens.token_counter_for`). The default, ``"claude"``, is LLMSlim's estimate for Claude
+            models, made to count high rather than low: the proxy rewrites Anthropic Messages API requests, and
+            tiktoken's ``cl100k_base`` counts well under what Claude does. ``min_tokens`` and ``min_keep`` are in
+            this counter's tokens, so give your own numbers when you change it: with
+            ``token_counter=llmslim.count_tokens``, 0.12's were 1500 and 1000.
     """
 
-    min_tokens: int = 1500
+    min_tokens: int = 3000
     keep_ratio: float = 0.35
-    min_keep: int = 1000
+    min_keep: int = 2000
     tools: FrozenSet[str] = COMPRESSIBLE_TOOLS
     mcp: bool = False
     never: FrozenSet[str] = frozenset()
     compress_json: bool = False
+    token_counter: Union[TokenCounter, str] = "claude"
 
     def __post_init__(self) -> None:
         if self.min_tokens < 1 or self.min_keep < 1:
             raise ValueError("min_tokens and min_keep must be positive")
         if not 0.0 < self.keep_ratio < 1.0:
             raise ValueError("keep_ratio must be between 0 and 1")
+        if self.token_counter is None:
+            raise TypeError("token_counter must be a model name or a function, not None")
+        _check_counter(self.token_counter)  # TypeError here, not on every request
 
     def eligible(self, tool: Optional[str]) -> bool:
         if not tool or tool in self.never:
@@ -159,6 +172,7 @@ def compress_output(
         keep_ratio=policy.keep_ratio,
         min_keep=policy.min_keep,
         compress_json=policy.compress_json,
+        token_counter=policy.token_counter,
     )
 
 

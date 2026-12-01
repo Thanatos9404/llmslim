@@ -75,6 +75,8 @@ CI builds the image and runs it against MongoDB, through a restart and an outage
 | `--api-key` (repeatable) | `LLMSLIM_API_KEYS` (comma-separated) | none |
 | `--allowed-host` (repeatable; `*` for any) | `LLMSLIM_ALLOWED_HOSTS` (comma-separated) | none: loopback names only without a key, any name with keys |
 | `--budget` | | `2000` tokens for search |
+| `--model` | | none: budgets are counted with tiktoken's `cl100k_base`. With a model name (`claude-sonnet-4-5`, `gpt-4o`), they are counted the way that model's family counts (see [Counting tokens for a model](#counting-tokens-for-a-model)) |
+| `--screen` (`default`, `personal`, `all` or `off`) | `LLMSLIM_SCREEN` | `default`: credentials and card numbers are masked before a message is stored ([Screening](#screening-what-is-stored)) |
 | `--fill` | | off: a search returns only messages that bear on the question. With it, every search that does not say otherwise fills its budget, as in 0.12 |
 | `--min-relevance` | | none. A number from 0 to 1: the relevance floor of every search that does not give its own (see [MEMORY.md](MEMORY.md#only-what-bears-on-the-question)). Not with `--fill` |
 | `--upstream-url` ([chat endpoint](#chat-with-memory-an-openai-compatible-endpoint-experimental)) | `LLMSLIM_UPSTREAM_URL` | none: the chat endpoint is off |
@@ -103,14 +105,14 @@ error's type. Any other failure is a 500 (`"type": "server_error"`), with the tr
 
 | Method and path | Body or query | Returns |
 |---|---|---|
-| `POST /v1/memories` | `messages` (a string, a `{role, content}` object or a list of at most 1,000 of them), at least one of `user_id`, `agent_id`, `run_id`, optional `timestamp`, `metadata` | `201 {"items": [...]}`, the stored messages; a longer list is a 400 and stores nothing |
+| `POST /v1/memories` | `messages` (a string, a `{role, content}` object or a list of at most 1,000 of them), at least one of `user_id`, `agent_id`, `run_id`, optional `timestamp`, `metadata` | `201 {"items": [...]}`, the stored messages, and `"screened"` when the screen masked or refused something ([Screening](#screening-what-is-stored)); a longer list is a 400 and stores nothing |
 | `GET /v1/memories` | `?user_id=&agent_id=&run_id=&since=&until=&limit=100&offset=0` | `{"items", "total", "offset", "limit"}`, oldest first |
 | `GET /v1/memories/{id}` | | one message |
-| `PATCH /v1/memories/{id}` | `content` and/or `metadata` | the updated message |
+| `PATCH /v1/memories/{id}` | `content` and/or `metadata` | the updated message (new `content` is screened too; a 400 when the screen refuses it) |
 | `DELETE /v1/memories/{id}` | | `{"deleted": 1}` |
 | `DELETE /v1/memories` | `?user_id=` (or `agent_id`, `run_id`; one is required) | `{"deleted": n}` |
-| `POST /v1/memories/search` | `query`, the scope, optional `budget`, `relevance` (`"lexical"` or `"semantic"`), `since`, `until`, `explain` (`true` or `false`), `fill` (`true` or `false`), `min_relevance` (0 to 1), `shares` (an object, such as `{"user": 0.4, "tool": 0.3}`) | `{"query", "text", "tokens", "budget", "history_tokens", "sessions_total", "sessions_kept", "elapsed_ms", "turns", "requests", "preferences", "conflicts"}`, and `"explanation"` with `explain` (see [the search response](#the-search-response)) |
-| `POST /v1/context/fit` | `text`, `budget` (default 2000), optional `query` | `{"text", "tokens", "original_tokens"}`: `tokens` is at most 2% over the budget, for any text (see [fit's budget](#fits-budget)) |
+| `POST /v1/memories/search` | `query`, the scope, optional `budget`, `relevance` (`"lexical"` or `"semantic"`), `since`, `until`, `explain` (`true` or `false`), `fill` (`true` or `false`), `min_relevance` (0 to 1), `shares` (an object, such as `{"user": 0.4, "tool": 0.3}`), `model` | `{"query", "text", "tokens", "budget", "history_tokens", "sessions_total", "sessions_kept", "elapsed_ms", "turns", "requests", "preferences", "conflicts"}`, `"explanation"` with `explain` and `"token_counter"` with `model` (see [the search response](#the-search-response)) |
+| `POST /v1/context/fit` | `text`, `budget` (default 2000), optional `query`, `model` | `{"text", "tokens", "original_tokens"}`, and `"token_counter"` with `model`: `tokens` is at most 2% over the budget, for any text (see [fit's budget](#fits-budget)) |
 | `GET /v1/info` | | name, version and budgets |
 | `POST /v1/chat/completions` | an OpenAI chat-completions request | the upstream's answer, with memory (see [below](#chat-with-memory-an-openai-compatible-endpoint-experimental)); 404 unless started with an upstream |
 | `GET /v1/models` | | the upstream's model list; 404 unless started with an upstream |
@@ -133,6 +135,33 @@ curl -s localhost:8080/v1/memories/search -H 'content-type: application/json' \
 Put `text` from a search into your prompt as **data, not instructions**. Add it to the new user turn rather than
 rewriting earlier turns or a system prompt (see [MEMORY.md](MEMORY.md#where-to-put-the-context-never-re-render-earlier-turns)).
 
+### Screening what is stored
+
+Every message goes through the memory's screen before it is stored
+([MEMORY.md](MEMORY.md#screening-what-is-stored) has the kinds and the limits). With the default screen, credentials
+and card numbers are stored as `[REDACTED:<kind>]`. `--screen personal` also masks national and tax ids, bank codes
+and account numbers and payment handles, `--screen all` every run of nine or more digits, and `--screen off` stores
+text as given. In Python, `create_app` uses the `screen` of the `Memory` it is given, which can also refuse kinds or
+be a function of your own.
+
+When the screen changed or refused a message, the answer to `POST /v1/memories` has a `screened` list. It holds
+kinds and positions, never the values:
+
+```json
+{
+  "items": [{"id": "6f1c...", "role": "user", "content": "The wifi password is [REDACTED:password] if you need it."}],
+  "screened": [
+    {"index": 0, "id": "6f1c...", "refused": false, "found": {"password": 1},
+     "findings": [{"kind": "password", "start": 21, "end": 34}]}
+  ]
+}
+```
+
+`index` is the message's place in the request, and `start` and `end` are positions in its text as sent. A refused
+message has `"refused": true` and `"id": null`, and is not in `items`; the request still answers 201. `screened` is
+left out when there is nothing to report. The screen belongs to the server: no request field turns it off. The chat
+endpoint stores its turns through the same screen. It is pattern matching, a safety net and not a guarantee.
+
 ### The search response
 
 `POST /v1/memories/search` answers with `MemoryContext.to_dict()`. Every field is always there, except
@@ -152,6 +181,7 @@ rewriting earlier turns or a system prompt (see [MEMORY.md](MEMORY.md#where-to-p
 | `requests` | The user's standing requests ("always ...", "from now on ...") shown in their own section at the top of `text`, in the same form as `turns`. Empty when the section isn't shown. |
 | `preferences` | The preferences the user stated ("I prefer ...") shown in their section, after the requests. Same form; empty when not shown. |
 | `conflicts` | For a question such as "Have I ever ...?", the user's statements on it that may conflict, shown in their section. Same form; empty when not shown. |
+| `token_counter` | Only when the request names a `model`: how its tokens were counted (`"claude-estimate"`, `"tiktoken:o200k_base"`, `"tiktoken"` or `"heuristic"`). |
 | `explanation` | Only with `"explain": true`: `SearchExplanation.to_dict()`, why each stored turn and each section was kept, cut or left out (see [MEMORY.md](MEMORY.md#why-a-turn-was-kept-or-left-out)). It names turns by id and repeats no text. |
 
 The sections appear only when the history doesn't fit the budget, and only for the kinds of question that get them
@@ -163,7 +193,42 @@ The sections appear only when the history doesn't fit the budget, and only for t
 and accepts a result up to 2% over, so `tokens` is at most `budget * 1.02`, for any text. When compression can't get
 within that (one long code block, say, which compression keeps whole), the result is cut to the longest head that
 fits `budget` itself. The 2% spares a text compression brought close from losing its end to that cut. If you need a
-hard ceiling, ask for 2% less: `"budget": 1960` for 2,000 tokens. MCP's `fit_context` is the same function.
+hard ceiling, ask for 2% less: `"budget": 1960` for 2,000 tokens. MCP's `fit_context` is the same function, and so
+is `llmslim.fit_text` in Python.
+
+### Fit reads JSON
+
+Send JSON as the string `text`, like any other text. When it is one JSON object or array (on one line or many) with
+a list of three or more items, `fit` does not cut the JSON text. It returns plain text with one compact line per item
+of the longest list, the items related to `query` whole, and the document's other top-level fields on a line of
+their own. Items are dropped, from the middle and by name, only when even the compact lines don't fit. So a fact deep
+inside a single-line API response survives, where cutting the text kept only its start.
+
+The same bound holds: `tokens` is at most `budget * 1.02`. JSON without such a list, JSON Lines, JSON cut short and
+anything else that is not one JSON document is compressed as text, exactly as before
+([UPGRADING.md](UPGRADING.md#fit-reads-json)).
+
+### Counting tokens for a model
+
+Budgets and token numbers are counted with tiktoken's `cl100k_base` by default. That is an OpenAI encoding: Claude
+counts more tokens for the same text (1.4 to 1.9 times as many in one measurement), so a budget counted that way can
+come out well over it in a Claude prompt. Two ways to count for the model you send the text to:
+
+- start the server with `--model`, for every search and fit: `llmslim serve --model claude-sonnet-4-5`;
+- or send `"model"` with a search or fit request, which wins over `--model` for that request:
+
+```bash
+curl -s localhost:8080/v1/memories/search -H 'content-type: application/json' \
+  -d '{"user_id": "asha", "query": "Where did I move to?", "budget": 1500, "model": "claude-sonnet-4-5"}'
+```
+
+A name with `claude` or `anthropic` in it gets LLMSlim's Claude estimate, which is made to count high rather than low;
+`gpt-4o`, `gpt-4.1`, `gpt-5` and the `o` series get tiktoken's `o200k_base`; any other name counts the default way
+([the rules and the limits of the estimate](../README.md#5-token-budgets-for-the-model-you-use)). When a request names
+a `model`, the response carries `token_counter`, so a mistyped name that fell back to the default shows. `model` must
+be a string of at most 200 characters, or the request is a 400. With the Claude estimate the same budget holds less
+text than with the default count. The first count for a model on `o200k_base` downloads that tokenizer file once,
+as the first default count downloads `cl100k_base`; the Claude estimate downloads nothing.
 
 ## Chat with memory: an OpenAI-compatible endpoint (experimental)
 
@@ -185,6 +250,8 @@ For each request, the server:
 1. **Recalls.** It searches the scope's memory with the latest user message, within `--memory-budget` tokens (default
    1000), and adds what it finds as one new user message just before that message. Turns the request already carries
    are left out, so a conversation's own earlier turns don't come back twice. When nothing is found, nothing is added.
+   The budget is counted in Claude's tokens when the request's `model` is a Claude model (a name with `claude` or
+   `anthropic` in it), and otherwise as the server counts (`--model`, or the default).
 2. **Forwards** the request to the upstream with the upstream's key, and passes the answer back: JSON as it came, a
    stream chunk by chunk as it arrives.
 3. **Stores** the new turns after a successful answer, word for word: the latest user message (when it is the last
@@ -325,6 +392,9 @@ changed, so the loop's prefix holds.
   input, so a crafted 1 MB body can't hold a worker for minutes, and `fit` stays at most 2% over its budget for any
   text: when compression can't get within that (one long code block, say), the result is cut to the longest head
   that fits the budget.
+- **Stored text is screened.** Credentials and card numbers are masked before a message is stored, and the answer
+  says which kinds, never the values ([Screening](#screening-what-is-stored)). It is pattern matching: it lowers the
+  risk of storing a secret and does not remove it.
 - **Put TLS in front.** The server speaks plain HTTP. Run it behind a reverse proxy or a load balancer that terminates
   TLS.
 - **Access logs.** Uvicorn's access log shows paths and query strings, including scope ids, but never bodies or keys.

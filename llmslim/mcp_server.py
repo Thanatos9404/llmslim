@@ -34,11 +34,14 @@ from ._local_http import BearerKeys, HostGuard, policy_for
 from .memory import Memory, MemoryItem
 from .memory._errors import UNAVAILABLE_MESSAGE, store_unavailable
 from .server import (
+    _MODEL_HELP,
     MAX_BODY_BYTES,
+    add_screen_argument,
     allowed_hosts_from,
     api_keys_from,
     is_loopback,
     open_memory,
+    screen_from,
     search_defaults,
 )
 
@@ -86,6 +89,9 @@ def build_server(
         user_id: The person whose memory this server holds.
         agent_id: Optionally, the agent. With both set, the server sees only that user's memory with that agent.
         budget: Default token budget for ``recall``; ``memory.budget`` when omitted.
+
+    Budgets are counted with the memory's own ``token_counter`` (``Memory(..., token_counter="claude-sonnet-4-5")``,
+    or ``llmslim mcp --model``) unless a call names a ``model``.
     """
     if not user_id and not agent_id:
         raise ValueError("the server needs a user_id or an agent_id to scope its memory")
@@ -141,7 +147,8 @@ def build_server(
         )
     )
     def remember(text: str, role: str = "user", session: Optional[str] = None) -> str:
-        """Store a message in long-term memory, word for word.
+        """Store a message in long-term memory, word for word. Passwords, keys, one-time codes and card numbers are
+        masked first, and the answer says so.
 
         Args:
             text: The message to keep, in the speaker's own words.
@@ -157,8 +164,17 @@ def build_server(
                 agent_id=agent_id,
                 run_id=session or None,
             )
+        # What the screen did, by kind only: the model is told a value was masked, never shown it again.
+        screened = getattr(items, "screened", ())
+        kinds = ", ".join(
+            f"{count} {kind}" for entry in screened for kind, count in sorted(entry.found.items())
+        )
         if not items:
+            if screened:
+                return f"Not stored: the screen refused the message ({kinds or 'its own rule'})."
             return "Nothing stored: the message was empty."
+        if screened:
+            return f"Stored as {items[0].id}, with sensitive values masked ({kinds or 'changed by the screen'})."
         return f"Stored as {items[0].id}."
 
     @server.tool(
@@ -166,7 +182,12 @@ def build_server(
             title="Recall", read_only_hint=True, idempotent_hint=True, open_world_hint=False
         )
     )
-    def recall(query: str, budget: int = default_budget, session: Optional[str] = None) -> str:
+    def recall(
+        query: str,
+        budget: int = default_budget,
+        session: Optional[str] = None,
+        model: Optional[str] = None,
+    ) -> str:
         """Find what earlier conversations said about a question: the stored messages that answer it, under their
         dates and whole where they fit (the most relevant parts of longer ones), within a token budget.
 
@@ -174,11 +195,18 @@ def build_server(
             query: The question, e.g. the user's latest message.
             budget: Most tokens to return. Defaults to the server's budget.
             session: Optional conversation id to search only that conversation.
+            model: Optional name of the model that will read the result, such as "claude-sonnet-4-5" or "gpt-4o",
+                so the budget is counted in that model's tokens. Defaults to the server's setting.
         """
         try:
             with reachable():
                 context = memory.search(
-                    query, budget=budget, user_id=user_id, agent_id=agent_id, run_id=session or None
+                    query,
+                    budget=budget,
+                    user_id=user_id,
+                    agent_id=agent_id,
+                    run_id=session or None,
+                    token_counter=model or None,
                 )
         except ValueError as error:  # an empty query or a budget below one token
             raise ToolError(str(error)) from error
@@ -240,17 +268,24 @@ def build_server(
             title="Fit context", read_only_hint=True, idempotent_hint=True, open_world_hint=False
         )
     )
-    def fit_context(text: str, budget: int = 2000, query: Optional[str] = None) -> str:
+    def fit_context(
+        text: str, budget: int = 2000, query: Optional[str] = None, model: Optional[str] = None
+    ) -> str:
         """Shrink a long text (a document, log or tool output) to a token budget, keeping the parts that answer
-        the query, in their original order. Text that already fits comes back unchanged.
+        the query, in their original order. JSON with a list keeps every item of the list as one compact line,
+        and the items that match the query whole. Text that already fits comes back unchanged.
 
         Args:
             text: The text to shrink.
             budget: Tokens to shrink it to; the result may be up to 2% over.
-            query: Optional question; the parts that answer it are kept first.
+            query: Optional question; the parts (or the JSON items) that answer it are kept first.
+            model: Optional name of the model that will read the result, such as "claude-sonnet-4-5" or "gpt-4o",
+                so the budget is counted in that model's tokens. Defaults to the server's setting.
         """
         try:
-            return fit_text(text, budget, query)
+            return fit_text(
+                text, budget, query, token_counter=model or getattr(memory, "token_counter", None)
+            )
         except ValueError as error:
             raise ToolError(str(error)) from error
 
@@ -434,6 +469,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--budget", type=int, default=2000, help="Default token budget for recall (default 2000)."
     )
+    add_screen_argument(parser)
+    parser.add_argument("--model", default=None, metavar="MODEL", help=_MODEL_HELP)
     parser.add_argument(
         "--fill",
         action="store_true",
@@ -508,6 +545,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.user_id, args.agent_id = _scope_id(args.user_id), _scope_id(args.agent_id)
     if args.user_id is None and args.agent_id is None:
         parser.error("--user-id or --agent-id must name whose memory this server holds")
+    try:
+        args.screen = screen_from(args.screen)
+    except ValueError as error:
+        parser.error(str(error))
     if args.transport == "http":
         return _serve_http(args, parser)
     http_only = [
@@ -523,7 +564,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ]
     if http_only:
         parser.error(f"{', '.join(http_only)} only apply with --transport http")
-    memory = open_memory(args.db, budget=args.budget, program="llmslim mcp", **args.search_defaults)
+    memory = open_memory(
+        args.db,
+        budget=args.budget,
+        program="llmslim mcp",
+        model=args.model,
+        screen=args.screen,
+        **args.search_defaults,
+    )
     server = build_server(memory, user_id=args.user_id, agent_id=args.agent_id)
     server.run("stdio")
     return 0
@@ -568,7 +616,14 @@ def _serve_http(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
         import uvicorn
     except ImportError as error:  # pragma: no cover - uvicorn comes with the MCP SDK
         raise _missing_mcp() from error
-    memory = open_memory(args.db, budget=args.budget, program="llmslim mcp", **args.search_defaults)
+    memory = open_memory(
+        args.db,
+        budget=args.budget,
+        program="llmslim mcp",
+        model=args.model,
+        screen=args.screen,
+        **args.search_defaults,
+    )
     server = build_server(memory, user_id=args.user_id, agent_id=args.agent_id)
     app = http_app(
         server, api_keys=keys, allowed_hosts=allowed_hosts_from(args.allowed_host), path=endpoint

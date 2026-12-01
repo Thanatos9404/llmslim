@@ -17,7 +17,8 @@ from llmslim.tokens import count_tokens
 
 T0 = datetime(2026, 5, 4, 8, 0, tzinfo=timezone.utc)
 OFF_TOPIC = "What's the capital of Australia?"
-SECRET = "The wifi password at the flat is hunter2xyz9."
+# A private note the default screen leaves alone (it masks credentials; see tests/test_memory_screen.py).
+SECRET = "The spare key for the flat is under the blue pot by the back door."
 
 
 def clock():
@@ -518,3 +519,50 @@ def test_a_later_statement_does_not_come_along_with_a_turn_that_is_only_recent()
         _turns.link_later = saved
     assert linked and not any(piece.matched for piece in linked)
     assert nothing.text == "" and "Quillon runner" in filled.text
+
+
+# ---------------------------------------------------------------- with a token counter and a screened store
+
+
+def _words(text):
+    return len(text.split())
+
+
+@pytest.mark.parametrize("counter", [_words, "claude-sonnet-4-5"], ids=["function", "model"])
+def test_the_floor_and_shares_work_with_a_token_counter_and_a_screened_store(counter):
+    # The store screens what it is given (the default), budgets are counted by the caller's counter, and the floor,
+    # fill and shares decide what comes back, all in one memory.
+    memory = _agent_history(token_counter=counter, shares={"user": 0.4, "tool": 0.2})
+    added = memory.add(
+        "The wifi password is kite-ember-42 and the backup of the photo archive runs at two.",
+        user_id="u",
+        run_id="day-3",
+        timestamp=T0 + timedelta(days=3, hours=1),
+    )
+    assert [finding.kind for finding in added.screened[0].findings] == ["password"]
+    budget = 300 if counter is _words else 500
+    count = _words if counter is _words else None
+
+    def within(context):
+        from llmslim.tokens import token_counter_for
+
+        counted = (count or token_counter_for(counter))(context.text) if context.text else 0
+        return context.tokens == counted <= budget
+
+    nothing = memory.search(OFF_TOPIC, user_id="u", budget=budget)
+    assert nothing.text == "" and nothing.tokens == 0 and nothing.history_tokens > budget
+    shared = memory.search(LOG_QUESTION, user_id="u", budget=budget)
+    assert LOG_FACT in shared.text and within(shared) and "kite-ember-42" not in shared.text
+    assert {turn.item.role for turn in shared.turns} == {"user", "assistant", "tool"}
+    filled = memory.search(OFF_TOPIC, user_id="u", budget=budget, fill=True)
+    assert within(filled) and filled.tokens > budget * 0.8
+    floored = memory.search(LOG_QUESTION, user_id="u", budget=budget, min_relevance=1)
+    assert within(floored) and 0 < len(floored.turns) < len(shared.turns)
+    # The masked turn is found by the words around the value, and shows the mark, never the value.
+    wifi = memory.search("What is the wifi password?", user_id="u", budget=budget)
+    assert "[REDACTED:password]" in wifi.text and "kite-ember-42" not in wifi.text and within(wifi)
+    # One call can count with another counter and still use the memory's shares and floor.
+    other = memory.search(
+        LOG_QUESTION, user_id="u", budget=120, token_counter=_words, min_relevance=0
+    )
+    assert other.tokens == _words(other.text) <= 120

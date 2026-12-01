@@ -8,6 +8,10 @@ file (:class:`SQLiteStore`), in Postgres (:class:`PostgresStore`, ``pip install 
 
 ``Memory.search(..., explain=True)`` also says why each turn was kept, cut or left out (:class:`SearchExplanation`).
 
+Before a turn is stored it goes through a screen (:class:`Screen`): by default credentials and card numbers are
+stored as ``[REDACTED:<kind>]``, and ``Memory.add`` reports what was masked or refused (:class:`AddedTurns`,
+:class:`Screened`, :class:`Finding`). It is pattern matching: a safety net, not a guarantee.
+
 Coming from Mem0? :class:`llmslim.memory.compat.Mem0Memory` has Mem0's method names and return shapes, and
 :func:`import_history` (``llmslim import``) brings in a Mem0 export, Claude Code transcripts, ChatGPT and Claude.ai
 data exports, or generic JSONL.
@@ -16,6 +20,8 @@ data exports, or generic JSONL.
 from ._core import Memory
 from ._import import import_history
 from ._import_types import HistoryImportError, ImportedSession, ImportLimits, ImportReport
+from ._redact import Finding
+from ._screen import AddedTurns, Screen, Screened, ScreenResult
 from ._types import (
     ExplainedCandidate,
     ExplainedSection,
@@ -31,9 +37,11 @@ from .postgres import PostgresStore
 from .stores import InMemoryStore, MemoryStore, SQLiteStore
 
 __all__ = [
+    "AddedTurns",
     "ExplainedCandidate",
     "ExplainedSection",
     "ExplainedTurn",
+    "Finding",
     "HistoryImportError",
     "ImportLimits",
     "ImportReport",
@@ -48,6 +56,9 @@ __all__ = [
     "RecalledTurn",
     "SQLiteStore",
     "Scope",
+    "Screen",
+    "ScreenResult",
+    "Screened",
     "SearchExplanation",
     "import_history",
 ]

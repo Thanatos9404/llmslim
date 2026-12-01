@@ -22,6 +22,9 @@ do, every name that left an `__all__` and where to import it from now, and how t
   Sarvam modules are internal, and a star import from `llmslim.mcp` or `llmslim.integrations.openai_agents` brings
   only their own names. Every name still imports where it did; four Sarvam constants imported from
   `llmslim.integrations.sarvam` warn (see Deprecated).
+- **`Memory.add` masks credentials and card numbers before it stores a turn** (`screen=True`, the default): a
+  password or PIN after its label, a one-time code, a card number, an API key or a private key is stored as
+  `[REDACTED:<kind>]`. `Memory(screen=False)`, `--screen off` or `LLMSLIM_SCREEN=off` store text as 0.12 did (see Added).
 - **`planner_version` is the release,** so trace ids change with each release.
 - **A keyless `llmslim serve` or `llmslim proxy` answers only to this machine.** Other host names and other web sites
   get a 403; add names with `--allowed-host`. Servers with keys are unaffected.
@@ -44,6 +47,41 @@ do, every name that left an `__all__` and where to import it from now, and how t
   - The extras lose their `python_version >= '3.10'` markers, and `mongodb` drops a dead pin for Python 3.8.
 
 ### Added
+- **`Memory.add` screens what it stores** (`llmslim.memory.Screen`). 0.12 stored every turn as given, and the only
+  redactor ran on import and knew API keys and tokens. An evaluation of LLMSlim inside an agent planted a password, a
+  card number and two id numbers in chat history, found all of them stored and recalled, and had to put a guard in
+  front of every `add`. Now every turn goes through a screen before it is stored:
+  - **By default credentials and card numbers are masked.** `Memory(screen=True)` replaces each value it recognises
+    with `[REDACTED:<kind>]` and keeps the label and the rest of the turn: a password after its label
+    (`password: x`, "the wifi password is x"), a PIN, a one-time code ("your verification code is 482913", "the code
+    is 482913"), a card number (Luhn checksum and a card network's prefix and length), and the keys, tokens and
+    private key blocks the import redactor already knew.
+  - **Personal identifiers are opt-in:** `Screen(mask=Screen.DEFAULT | Screen.PERSONAL)` adds US Social Security
+    numbers, Aadhaar (Verhoeff check), PAN, GSTIN (check character), IBAN (mod-97), IFSC, SWIFT/BIC, UPI handles and
+    labelled bank account numbers. `Screen.ALL` adds any run of nine or more digits.
+  - **Mask or refuse.** `Screen(refuse={...})` keeps a turn that holds one of those kinds out of memory. `screen` also
+    takes a function of the text that returns the text to store, `None` to refuse, or a `ScreenResult`.
+  - **The caller is told what happened.** `Memory.add` returns an `AddedTurns`, a list of the stored turns as before,
+    whose `screened` has a `Screened` for each message changed or refused: its index, the stored id, and a `Finding`
+    (kind, start, end in the text as given) per value. Nothing in it holds a value, so it can be logged.
+    `Memory.update` screens new text too, and raises `ValueError` when the screen refuses it.
+  - **Every writer.** `Mem0Memory(screen=...)`; `llmslim serve --screen default|personal|all|off` (or
+    `LLMSLIM_SCREEN`), where `POST /v1/memories` answers with `"screened"` when something was masked or refused and no
+    request can turn the screen off; `llmslim mcp --screen`, where `remember` tells the model the kind and never the
+    value; and `llmslim import --screen`, with `import_history(redact=...)` taking the same options.
+  - **Precision.** Each kind needs a label, a fixed prefix or a checksum. 16-digit numbers that fail the Luhn check,
+    dates, versions, hashes, UUIDs, postal codes, "error code is 100500", `password: str` and `password = args` are
+    left alone; `tests/test_memory_screen.py` holds the cases. Every pattern takes linear time
+    (`tests/test_security_dos.py`).
+  - **It is a safety net, not a guarantee.** The screen is pattern matching with no model call. A secret in a shape
+    it does not know, or one that reads like ordinary words, is stored as given; metadata and turns already stored
+    are not screened. `docs/MEMORY.md` (Screening what is stored) lists every kind and every limit.
+  - **Behaviour change:** text that holds one of the default kinds is no longer stored word for word.
+    `Memory(screen=False)`, `--screen off` or `LLMSLIM_SCREEN=off` restore that; `docs/UPGRADING.md` has the details.
+  - New in `llmslim.memory`: `Screen`, `ScreenResult`, `Screened`, `Finding` and `AddedTurns`. New keyword
+    `screen` on `Memory`, `Memory.add` and `Memory.update`; `Memory.add` is annotated as returning `AddedTurns`
+    (a `list` subclass). New flag `--screen` on `llmslim serve`, `llmslim mcp` and `llmslim import`, and the
+    environment variable `LLMSLIM_SCREEN`. The public API snapshot and the API reference are regenerated.
 - **`llmslim mcp --transport http` shares one memory across machines.** The MCP server also speaks MCP's Streamable
   HTTP transport, so the clients on a laptop, a desktop and a CI runner can use one memory. It follows
   `llmslim serve`:
@@ -119,8 +157,10 @@ do, every name that left an `__all__` and where to import it from now, and how t
   - **Untrusted input.** JSONL is streamed line by line and `conversations.json` one conversation at a time. Files,
     records, nesting depth and turns are capped (`ImportLimits`), zip archives are read in place with zip-bomb and
     path-traversal checks, and malformed records are skipped and counted.
-  - **Credentials redacted first** (best-effort): API keys, AWS keys, private key blocks, bearer tokens, passwords
-    in URLs and key-like `api_key = ...` values become `[REDACTED:<kind>]` before anything is stored.
+  - **Sensitive values masked first** (best-effort): API keys, AWS keys, private key blocks, bearer tokens,
+    passwords in URLs and after a label, PINs, one-time codes, card numbers and key-like `api_key = ...` values
+    become `[REDACTED:<kind>]` before anything is stored. It is the screen of `Memory.add` (above): `--screen
+    personal` adds personal identifiers, and `--screen off` or `--no-redact` stores text as it is.
   - New in `llmslim.memory`: `import_history`, `ImportReport`, `ImportedSession`, `ImportLimits` and
     `HistoryImportError`.
 - **`MongoStore` keeps memory in MongoDB** (`pip install "llmslim[mongodb]"`, PyMongo).

@@ -817,9 +817,10 @@ class ChatRelay:
             if reply.strip():
                 turns.append({"role": "assistant", "content": reply})
             if turns:
+                scope: Dict[str, Any] = dict(plan.scope)  # the ids; the memory's own screen applies
                 try:
                     await run_in_threadpool(
-                        self.memory.add, turns, metadata=_STORED_METADATA, **plan.scope
+                        self.memory.add, turns, metadata=_STORED_METADATA, **scope
                     )
                 except Exception as error:  # the answer already went out; never fail it now
                     logger.warning("chat: could not store the turn (%s)", type(error).__name__)

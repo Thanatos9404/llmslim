@@ -111,10 +111,11 @@ class ImportReport:
     ``imported`` counts the turns stored (in a dry run, the turns that would be), ``duplicates`` the turns already
     in memory from an earlier import, ``skipped`` the turns and records left out by reason (``thinking``,
     ``tool_output``, ``meta``, ``system``, ``attachment``, ``other_branch``, ``subagent``, ``unsupported``,
-    ``empty``, ``outside_window``, ``too_large``, ``too_deep``), and ``malformed`` the lines or records that were not
-    valid JSON or not in the format's shape. ``redactions`` counts the credentials replaced, by kind. ``errors``
-    lists the files that could not be read at all; the other files were still imported. ``limited`` is true when
-    the import stopped at ``limit``.
+    ``empty``, ``outside_window``, ``too_large``, ``too_deep``, and ``screened`` for a turn the screen refused), and
+    ``malformed`` the lines or records that were not valid JSON or not in the format's shape. ``redactions`` counts
+    the sensitive values the screen found, by kind: replaced with ``[REDACTED:<kind>]``, or in a turn it refused.
+    ``errors`` lists the files that could not be read at all; the other files were still imported. ``limited`` is
+    true when the import stopped at ``limit``.
     """
 
     format: str

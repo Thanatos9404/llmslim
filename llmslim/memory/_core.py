@@ -16,7 +16,7 @@ from ..focus import Unit, _cached_terms, _query_terms, _stem
 from ..planning.scoring import lexical_relevance
 from ..rerank import resolve_relevance
 from ..tokens import count_tokens
-from . import _explain, _later, _turns
+from . import _explain, _later, _screen, _turns
 from ._routing import (
     ADVICE,
     LOOKUP,
@@ -28,6 +28,7 @@ from ._routing import (
     route,
     states_preference,
 )
+from ._screen import AddedTurns, Screened, ScreenOption, ScreenResult
 from ._types import MemoryContext, MemoryItem, RecalledTurn, Scope
 from .mongo import MongoStore, is_mongodb_url
 from .postgres import PostgresStore, is_postgres_url
@@ -527,8 +528,10 @@ class Memory:
     """Long-term memory for an agent that keeps every turn verbatim and selects at read time.
 
     Nothing is summarized or extracted on the way in, so writes cost no model call and a stored turn never turns into
-    a wrong "fact". On the way out, :meth:`search` ranks the stored turns against the question and returns what
-    answers it within a token budget: the user's own turns (whole where they fit) and the most relevant parts of the
+    a wrong "fact". The one change on the way in is the screen: by default a password or PIN after its label, a
+    one-time code, a card number, a private key or an API key is replaced with ``[REDACTED:<kind>]`` before the turn
+    is stored (see ``screen``). On the way out, :meth:`search` ranks the stored turns against the question and returns
+    what answers it within a token budget: the user's own turns (whole where they fit) and the most relevant parts of the
     replies, one labelled block per turn under its date, in date order. No LLM is called to write or to read (by
     default no model runs at all; ``relevance="semantic"`` adds a small local cross-encoder), and on one installation the same
     history and question give the same text (see ``docs/MEMORY.md``, Limits).
@@ -571,6 +574,13 @@ class Memory:
             never ...") and some do not, show both kinds together in date order in their own section at the top, so
             the disagreement is in plain view. Only user turns qualify. Detection is a fixed pattern, with no model
             call.
+        screen: What happens to sensitive values before a turn is stored. ``True`` (the default) is
+            :class:`~llmslim.memory.Screen` ``()``: credentials and card numbers are replaced with
+            ``[REDACTED:<kind>]``. A :class:`~llmslim.memory.Screen` picks the kinds to mask, adds personal
+            identifiers (``Screen.PERSONAL``) or refuses turns that hold some kinds. A function of the text may return
+            a :class:`~llmslim.memory.ScreenResult`, the text to store, or ``None`` to refuse the turn. ``False``
+            stores text exactly as given, as 0.12 did. :meth:`add` and :meth:`update` take it for one call too.
+            Screening is a fixed set of patterns: a safety net, not a guarantee that no secret is stored.
 
     Example:
         >>> from llmslim.memory import Memory
@@ -594,11 +604,13 @@ class Memory:
         coverage: str = "auto",
         preferences: bool = True,
         conflicts: bool = True,
+        screen: ScreenOption = True,
     ) -> None:
         if budget <= 0:
             raise ValueError("budget must be a positive number of tokens")
         if coverage not in _COVERAGE_MODES:
             raise ValueError(f"coverage must be one of {_COVERAGE_MODES}")
+        _screen.check(screen)
         if store is None:
             self.store: MemoryStore = InMemoryStore()
         elif is_postgres_url(store):
@@ -619,8 +631,13 @@ class Memory:
         self.coverage = coverage
         self.preferences = preferences
         self.conflicts = conflicts
+        self.screen = screen
 
     # ------------------------------------------------------------------ writes
+
+    def _screener(self, screen: Optional[ScreenOption]) -> Optional[Callable[[str], ScreenResult]]:
+        """The screen for one call: ``screen``, or this memory's own when it is ``None``."""
+        return _screen.resolve(self.screen if screen is None else screen)
 
     def add(
         self,
@@ -631,8 +648,9 @@ class Memory:
         run_id: Optional[str] = None,
         timestamp: Any = None,
         metadata: Optional[Mapping[str, Any]] = None,
-    ) -> List[MemoryItem]:
-        """Store turns verbatim and return them.
+        screen: Optional[ScreenOption] = None,
+    ) -> AddedTurns:
+        """Store turns verbatim, after the screen, and return them.
 
         ``messages`` is a string (one user turn), a ``{"role", "content"}`` mapping, or a list of them, in the OpenAI,
         Anthropic or LangChain shape. Content may be a list of content parts; only text parts are kept. A message may
@@ -640,21 +658,43 @@ class Memory:
         order. Messages with no text (for example an assistant turn that only calls a tool) are skipped.
 
         ``run_id`` groups turns into one session; turns without one are grouped by calendar day.
+
+        Each message's text goes through the screen first (``screen`` for this call, else this memory's own): a
+        sensitive value it knows is stored as ``[REDACTED:<kind>]``, and a message it refuses is not stored. The list
+        returned is an :class:`~llmslim.memory.AddedTurns`: its ``screened`` says, for each message changed or
+        refused, which kinds were found and where, never the values.
         """
         scope = Scope(user_id, agent_id, run_id)
         default_time = _as_datetime(timestamp) if timestamp is not None else self._clock()
+        screener = self._screener(screen)
         items = []
-        for message in _normalize(messages):
+        screened: List[Screened] = []
+        for index, message in enumerate(_normalize(messages)):
             role = _ROLE_ALIASES.get(str(message.get("role", "user")).lower())
             if role is None:
                 raise ValueError(f"unknown message role {message.get('role')!r}")
             content = _text_of(message.get("content"))
             if not content.strip():
                 continue  # kept verbatim otherwise: whitespace included, as said
+            item_id = uuid.uuid4().hex
+            if screener is not None:
+                result = screener(content)
+                if result.refused or result.findings or result.text != content:
+                    screened.append(
+                        Screened(
+                            index,
+                            None if result.refused else item_id,
+                            result.refused,
+                            result.findings,
+                        )
+                    )
+                if result.text is None:
+                    continue
+                content = result.text
             own_time = message.get("timestamp", message.get("created_at"))
             items.append(
                 MemoryItem(
-                    id=uuid.uuid4().hex,
+                    id=item_id,
                     role=role,
                     content=content,
                     created_at=_as_datetime(own_time) if own_time is not None else default_time,
@@ -667,7 +707,7 @@ class Memory:
         self.store.add(items)
         # The store assigns the order; read the turns back so callers see what was stored.
         stored = [self.store.get(item.id) for item in items]
-        return [item for item in stored if item is not None]
+        return AddedTurns((item for item in stored if item is not None), screened)
 
     def update(
         self,
@@ -675,10 +715,26 @@ class Memory:
         content: Optional[str] = None,
         *,
         metadata: Optional[Mapping[str, Any]] = None,
+        screen: Optional[ScreenOption] = None,
     ) -> Optional[MemoryItem]:
-        """Correct a stored turn's text or metadata. Returns the updated turn, or ``None`` if there is no such id."""
+        """Correct a stored turn's text or metadata. Returns the updated turn, or ``None`` if there is no such id.
+
+        New text goes through the screen like an added turn (``screen`` for this call, else this memory's own).
+
+        Raises:
+            ValueError: ``content`` is empty, or the screen refused it. The stored turn is unchanged.
+        """
         if content is not None and not content.strip():
             raise ValueError("content must not be empty; delete the turn instead")
+        screener = self._screener(screen) if content is not None else None
+        if content is not None and screener is not None:
+            result = screener(content)
+            if result.text is None:
+                kinds = ", ".join(sorted(result.found)) or "its own rule"
+                raise ValueError(
+                    f"the screen refused the new text ({kinds}); the turn is unchanged"
+                )
+            content = result.text
         return self.store.update(memory_id, content=content, metadata=metadata)
 
     def delete(self, memory_id: str) -> bool:

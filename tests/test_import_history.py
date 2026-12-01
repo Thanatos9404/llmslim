@@ -1577,31 +1577,32 @@ def test_the_linear_redaction_patterns_redact_what_the_old_ones_did():
     import re
     from collections import Counter
 
-    from llmslim.memory import _redact
+    from tests import _redact_reference as reference
 
     token = r"[A-Za-z0-9_\-]"
     old = {
         "openai-key": (
             re.compile(rf"\bsk-(?=[A-Za-z_\-]*[0-9]){token}{{20,}}"),
-            _redact._mark("openai-key"),
+            reference._mark("openai-key"),
         ),
         "jwt": (
             re.compile(rf"\beyJ{token}{{10,}}\.eyJ{token}{{10,}}\.{token}{{10,}}"),
-            _redact._mark("jwt"),
+            reference._mark("jwt"),
         ),
         "url-password": (
             re.compile(r"(\b[A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@]+:)([^\s/@]{3,})(@)"),
-            _redact._value("url-password"),
+            reference._value("url-password"),
         ),
     }
 
     def old_redact(text):
         found: Counter = Counter()
-        for kind, pattern, replacement in _redact._RULES:
+        for kind, pattern, replacement in reference._RULES:
             pattern, replacement = old.get(kind, (pattern, replacement))
-            text = _redact._apply(kind, pattern, replacement, text, found)
+            text = reference._apply(kind, pattern, replacement, text, found)
         return text, found
 
+    kinds = frozenset(kind for kind, _, _ in reference._RULES)
     pieces = [
         *("sk-", "ant-", "eyJ", ".", "-", "_", "a", "Z", "1", "9", "://", ":", "@", "/", " ", "\n"),
         *("x", "+", "postgresql", "abcdefghij", "0123456789", "token=", "Bearer ", "AKIA"),
@@ -1610,7 +1611,55 @@ def test_the_linear_redaction_patterns_redact_what_the_old_ones_did():
     rng = random.Random(1404)
     for _ in range(20_000):
         text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 30)))
-        assert redact(text) == old_redact(text), text
+        # The text is compared, not the counts: a value that takes in an earlier mark is counted once now. And
+        # where the old pass cut an earlier mark in two, the value is masked whole (see the next test).
+        before, now = old_redact(text)[0], redact(text, kinds)[0]
+        assert now == before or "[REDACTED:[REDACTED:" in before, text
+
+
+def test_the_pass_that_reports_positions_masks_what_plain_substitution_did():
+    # The rules now also say where each value was. On random text built from what they look for, the text they leave
+    # is the text the plain re.sub pass left (tests/_redact_reference.py), and putting a mark over each reported
+    # position of the text as given builds that same text.
+    import random
+
+    from llmslim.memory._redact import scan
+    from tests import _redact_reference as reference
+
+    kinds = frozenset(kind for kind, _, _ in reference._RULES)
+    pieces = [
+        *("sk-", "ant-", "eyJ", ".", "-", "_", "a", "Z", "1", "9", "://", ":", "@", "/", " ", "\n"),
+        *("x", "+", "postgresql", "abcdefghij", "0123456789", "token=", "Bearer ", "AKIA"),
+        *("ABCDEFGHIJKLMNOP", "password: ", "api_key=", "secret = ", '"', "'", "sk_live_", "ghp_"),
+        *(
+            "xoxb-",
+            "AIza",
+            "Authorization: Basic ",
+            "aws_secret_access_key=",
+            "A1b2C3d4E5f6G7h8I9j0",
+        ),
+        *("-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----", "=", ",", ";", "é"),
+    ]
+    rng = random.Random(2026)
+    nested = 0
+    for _ in range(20_000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 30)))
+        masked, findings = scan(text, kinds)
+        rebuilt, cursor = [], 0
+        for finding in findings:
+            assert cursor <= finding.start < finding.end <= len(text), text
+            rebuilt += [text[cursor : finding.start], f"[REDACTED:{finding.kind}]"]
+            cursor = finding.end
+        assert "".join(rebuilt) + text[cursor:] == masked, text
+        before, _ = reference.redact(text)
+        if "[REDACTED:[REDACTED:" in before:
+            # The one difference: plain substitution could cut an earlier mark in two (a token that is all of a
+            # URL's user part). The value is masked whole now, under one mark.
+            nested += 1
+            assert "[REDACTED:[REDACTED:" not in masked, text
+        else:
+            assert masked == before, text
+    assert nested < 100
 
 
 def test_import_redacts_before_storing_and_counts_it(tmp_path):

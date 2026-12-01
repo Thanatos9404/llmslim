@@ -3,7 +3,7 @@
 `llmslim.memory` gives an agent long-term memory without an LLM call on the way in or the way out. By default no model runs at all; `relevance="semantic"` adds a small cross-encoder that runs on your CPU.
 
 **How it works**
-- **On the way in:** every turn is stored verbatim. Nothing is summarized or extracted.
+- **On the way in:** every turn is stored verbatim. Nothing is summarized or extracted. The one change is the screen: by default a password, a one-time code, a card number or an API key in a turn is stored as `[REDACTED:<kind>]` (see [Screening what is stored](#screening-what-is-stored)).
 - **On the way out:** `search` ranks the stored turns against the question and returns what answers it within a token budget: the user's own turns (whole where they fit) and the most relevant parts of the replies, one labelled block per turn under its date, in date order.
 
 **What that means for you**
@@ -114,9 +114,151 @@ Each option is set on `Memory(...)` and can be overridden for one call on `searc
 | `tz` | UTC | Time zone of the dates shown and of the calendar days that group turns without a `run_id` (`Memory` only). |
 | `stamp_format` | `"%Y-%m-%d (%a) %H:%M"` | The full stamp (`Memory` only). |
 | `date_format` | `None` | What a later kept turn of a session shows when its time was already shown there: `None` shows no date (`role: text`); a strftime format shows that date (`"%Y-%m-%d"` gives 0.12's labels) (`Memory` only). |
+| `screen` | `True` | What is masked or refused before a turn is stored: `True` (credentials and card numbers), a `Screen`, a function of the text, or `False` (`Memory`, `add` and `update`; see [Screening what is stored](#screening-what-is-stored)). |
 | `explain` | `False` | Add `context.explanation`: why each turn and section was kept, cut or left out (`search` only; see [below](#why-a-turn-was-kept-or-left-out)). |
 
 `search` also takes the scope (`user_id`, `agent_id`, `run_id`) and a time window (`since`, `until`: a datetime, epoch seconds or ISO-8601 text; a time without a zone is read as UTC). The sections are shown only when the history does not fit the budget. `explain=True` adds an explanation (next section).
+
+## Screening what is stored
+
+Before a turn is stored, its text goes through a screen. By default the screen masks credentials and card numbers:
+each value it recognises is stored as `[REDACTED:<kind>]`, and the label and the rest of the turn are kept. A memory
+is read back into prompts that go to a model provider, so a password or a card number should not be in it.
+
+```python
+from llmslim.memory import Memory, Screen
+
+memory = Memory("memory.db")                       # screen=True: credentials and card numbers are masked
+added = memory.add("The wifi password is kite-ember-42 if you need it.", user_id="asha")
+
+added[0].content      # 'The wifi password is [REDACTED:password] if you need it.'
+added.screened        # (Screened(index=0, id='...', refused=False,
+                      #           findings=(Finding(kind='password', start=21, end=34),)),)
+```
+
+**It is a safety net, not a guarantee.** The screen is a fixed set of patterns, with no model call. It knows the
+shapes below and nothing else: a secret in a shape it does not know, or one that reads like ordinary words, is stored
+as given. Keep secrets out of what you send to `add` where you can, and treat the screen as the last check.
+
+### What the default screen masks
+
+Each kind needs a label, a fixed prefix or a checksum, so that ordinary numbers, dates, order numbers and code are
+left alone.
+
+| Kind | What it is | What makes it match |
+|---|---|---|
+| `password` | The value after `password`, `passwd`, `passphrase`, `passcode` or `pwd`: `password: x`, `password=x`, "the wifi password is x", "password for the router is x", "password changed to x" | The label, and a value that is not a word about the password ("is wrong", "is required"), a type or a variable in code (`password: str`, `password = args`), a placeholder (`${DB_PASSWORD}`) or a length ("is 12 characters") |
+| `pin` | The digits after `PIN`: "PIN is 4821", "ATM PIN: 4821" | The label. Four digits, or four to eight after a qualifier such as ATM, card, UPI or bank. A bare six-digit "PIN" is a postal code and is left alone |
+| `otp` | A one-time code: "OTP 482913", "your verification code is 482913", "482913 is your OTP", "the code is 482913" | The label (OTP, one-time password, verification, security, login, 2FA or access code). A bare "code" needs "is" or ":", exactly six digits, and "the", "your" or "my" before it, so "error code is 100500" and "zip code is 560001" are left alone |
+| `card` | A payment card number, unbroken or in groups | The Luhn checksum, and a length and first digits that a card network issues. A number of 13 or of 17 to 19 digits also needs a word such as "card" or "visa" before it. One stretch of a longer row of digit groups is left alone |
+| `private-key` | A PEM private key block | Its `-----BEGIN ... PRIVATE KEY-----` header |
+| `anthropic-key`, `openai-key`, `stripe-key`, `aws-access-key`, `github-token`, `slack-token`, `google-api-key`, `jwt` | API keys and tokens | Their fixed prefix and length |
+| `aws-secret-key`, `bearer-token`, `basic-auth`, `url-password` | An AWS secret key after its name, a `Bearer` token, `Authorization: Basic` credentials, the password in `scheme://user:password@host` | The name, header or URL shape around the value |
+| `secret` | `api_key = ...`, `token=...`, `client_secret: ...` with a value that looks like a key | The name, and a value of 12 or more characters that mixes letters and digits |
+
+### Personal identifiers are opt-in
+
+National ids, tax ids, bank codes and payment handles are not masked by default: an assistant may be asked to
+remember them, and their shapes are closer to ordinary data. Add them with `Screen.PERSONAL`:
+
+```python
+memory = Memory("memory.db", screen=Screen(mask=Screen.DEFAULT | Screen.PERSONAL))
+```
+
+| Kind | What it is | What makes it match |
+|---|---|---|
+| `us-ssn` | A US Social Security number, `123-45-6789` | The shape, and an area, group and serial number that are issued (there is no checksum) |
+| `in-aadhaar` | An Indian Aadhaar number, 12 digits | Written in fours with a valid Verhoeff check digit, or any 12 digits after the word Aadhaar on the same line |
+| `in-pan` | An Indian PAN, `ABCPX1234F` | The shape, with a holder-type letter in fourth place (there is no checksum) |
+| `in-gstin` | An Indian GSTIN, 15 characters | A valid check character, or the word GSTIN or GST before it on the same line |
+| `iban` | An IBAN | The mod-97 checksum |
+| `in-ifsc` | An Indian IFSC bank branch code, `ABCD0123456` | The shape: four letters, a zero, six letters or digits (there is no checksum) |
+| `swift-bic` | A SWIFT/BIC code | A label ("SWIFT:", "BIC is", "SWIFT code") and a real country code inside it |
+| `upi-id` | A UPI payment handle, `name@okaxis` | A handle of a known bank or payment app. `name@gmail.com` is an email address and is left alone |
+| `bank-account` | A bank account number | The label ("account number", "a/c no.") and 9 to 18 digits |
+
+`long-number` is every run of nine or more digits. It is in neither set, because it also masks phone numbers,
+order numbers and timestamps; `Screen.ALL` includes it.
+
+### Refuse a turn instead of masking it
+
+`refuse` names the kinds that keep a whole turn out of memory. A refused turn is not stored; the other turns of the
+same call are.
+
+```python
+strict = Memory("memory.db", screen=Screen(refuse=Screen.PERSONAL | {"card"}))
+added = strict.add(["Book the 9 am train.", "Pay with 4111 1111 1111 1111."], user_id="asha")
+
+[item.content for item in added]   # ['Book the 9 am train.']
+added.refused                      # 1
+added.screened[0].to_dict()
+# {'index': 1, 'id': None, 'refused': True, 'found': {'card': 1},
+#  'findings': [{'kind': 'card', 'start': 9, 'end': 28}]}
+```
+
+### What the caller gets back
+
+`Memory.add` returns the stored turns as before, in an `AddedTurns`: a list with two more attributes.
+
+- `screened` has one `Screened` for each message the screen changed or refused: `index` (which message of the call),
+  `id` (the stored turn, or `None` when it was refused), `refused` and `findings`.
+- Each `Finding` is a `kind` and the `start` and `end` of the value in the text **as you passed it**, so
+  `text[start:end]` on your own copy is the value. No finding, and nothing in `to_dict()`, holds the value or the
+  text, so you can log them.
+- `refused` counts the messages that were not stored.
+
+`Memory.update` screens new text the same way. A masked value shows as `[REDACTED:<kind>]` in the turn it returns,
+and text the screen refuses raises `ValueError` and leaves the stored turn as it was.
+
+### A screen of your own
+
+`screen` also takes a function of the text. Return the text to store, `None` to refuse the turn, or a
+`ScreenResult` with your own findings. Use it for what no pattern can know: health details, names, anything your
+product treats as private. To keep the built-in patterns too, call a `Screen` inside it:
+
+```python
+from llmslim.memory import Memory, Screen
+
+builtin = Screen(mask=Screen.DEFAULT | Screen.PERSONAL)
+
+def screen(text):
+    if my_health_check(text):      # your own rule
+        return None                # refuse the turn
+    return builtin(text)           # then the built-in patterns
+
+memory = Memory("memory.db", screen=screen)
+```
+
+### Where it applies, and how to turn it off
+
+| Where | The screen |
+|---|---|
+| `Memory.add`, `Memory.update` | `Memory(screen=...)`, or `screen=...` on one call |
+| `Mem0Memory` | `Mem0Memory(screen=...)` |
+| `llmslim serve`, and its chat endpoint | `--screen default\|personal\|all\|off` or `LLMSLIM_SCREEN`; `create_app` uses the `screen` of the `Memory` it is given. A request can't change it |
+| `llmslim mcp` | `--screen` or `LLMSLIM_SCREEN`; `build_server` uses the memory's |
+| `llmslim import`, `import_history` | `--screen` (or `--no-redact`), and `redact=...` in Python: the same options, with `True` the default ([Importing](IMPORT.md#sensitive-values-are-masked-first)) |
+
+`Memory(screen=False)` stores text exactly as given, as 0.12 did. To keep one kind, take it out of the set:
+`Screen(mask=Screen.DEFAULT - {"password"})` still masks keys and card numbers and stores passwords as said, for an
+assistant that is asked to remember the wifi password.
+
+### What the screen does not do
+
+- **It does not know every secret.** Not a password said without its label ("it's kite-ember-42, same as before"),
+  a secret split over two turns, a recovery phrase, a security answer, a health detail, a name, an address, a phone
+  number or an email address, and no identifiers of countries other than the ones listed.
+- **A plain word after "password is" is masked only at the end of its sentence or clause** ("the password is sunshine."). With
+  more words after it, it reads as a description ("the password is case sensitive") and is kept.
+- **It can mask something that was not a secret.** A code sample with a literal password in it is masked, and so is a
+  16-digit number that happens to pass the card checks. The audit says where, so you can see it.
+- **Only text is screened.** `metadata`, ids and images are stored as given.
+- **Turns already stored are not rescreened.** To screen an existing memory, pass each turn through `update`:
+  `for item in memory.get_all(user_id=...): memory.update(item.id, item.content)`.
+- **Masking is one-way.** The value is not kept anywhere. A later question such as "what is the wifi password?"
+  finds the turn and the mark, not the password.
+- **Time.** Every pattern takes time linear in the text: about one second per million characters on a laptop CPU
+  for the default screen.
 
 ## Why a turn was kept or left out
 
@@ -362,6 +504,7 @@ Mem0 account to a search, with real output.
 ## Limits
 
 - **Lexical mode matches words, not meanings.** Forms of the same word match ("move", "moved" and "moving"), but a question phrased in different words from the stored turn can miss it, e.g. "allergy" against "allergic", or "home" against "apartment". Use `relevance="semantic"` where users paraphrase.
+- **The screen is pattern matching.** By default credentials and card numbers are masked before a turn is stored. It is a safety net, not a guarantee: see [what the screen does not do](#what-the-screen-does-not-do).
 - **Nothing is reconciled.** When a fact changes ("I moved to Pune"), both turns stay, each under its date, and the model sees which is newer. A later statement is brought along with an earlier one only when they share a rare word (a name, a number, a path, a tool): "I love a good steak" and "I went vegetarian" share none, so in lexical mode the change reaches the context only as a stated preference ("no meat anymore") or by its own match with the question. A later turn that shares a rare word without changing anything comes along too, and costs room. Delete or `update` a turn to correct it.
 - **`score` is for display and ordering.** It is a lexical overlap from 0 to 1. Selection itself ranks user turns and reply windows with LLMSlim's focus engine (and the reranker when `relevance="semantic"`).
 - **Question routing is a fixed English pattern.** A question phrased unusually can get the wrong sections; the turns that answer it are still ranked by relevance.

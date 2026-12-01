@@ -34,6 +34,7 @@ These commands work once 1.0.0rc1 is on PyPI. Until then, the main branch is wha
 | compares `Memory.search` text with recorded output | a session's date is shown once | [A session's date is shown once](#a-sessions-date-is-shown-once) |
 | reads the requests or preferences sections of `Memory.search` text line by line | a later turn on the same subject can follow each item | [Output that changes](#output-that-changes) |
 | imports a helper, constant or re-exported name from an integration module, `llmslim.mcp` or `llmslim.server`, or uses `from ... import *` | some names left `__all__` | [Names that left `__all__`](#names-that-left-__all__) |
+| stores passwords, PINs, one-time codes, card numbers or API keys with `Memory.add`, or checks that stored text equals what was sent | they are stored as `[REDACTED:<kind>]` | [Credentials are masked before they are stored](#credentials-are-masked-before-they-are-stored) |
 | stores trace ids or compares `planner_version` with a constant | `planner_version` is the release | [The planner version is the release](#the-planner-version-is-the-release) |
 | reaches a keyless `llmslim serve` or `llmslim proxy` by a name other than this machine's | it answers 403 | [Keyless servers answer only to this machine](#keyless-servers-answer-only-to-this-machine) |
 | handles errors from `llmslim serve` | a database outage is a 503, other failures a JSON 500 | [Errors from the servers](#errors-from-the-servers) |
@@ -85,6 +86,40 @@ mem0_style = Mem0Memory("memory.db", date_format="%Y-%m-%d")  # it passes the op
 for it. Stored text still can't pass for a label: where a label can be the role alone, a line in a code block or table
 that starts with `user:`, `assistant:`, `system:` or `tool:` is indented by two spaces. With a `date_format` string,
 only dated lookalikes are indented, as in 0.12.
+
+## Credentials are masked before they are stored
+
+**What changed.** In 0.12, `Memory.add` stored every turn exactly as given. In 1.0 each turn goes through a screen
+first, and the default screen replaces credentials and card numbers with `[REDACTED:<kind>]`: API keys and tokens,
+private key blocks, a password or PIN after its label ("the wifi password is ...", "ATM PIN is 4821"), a one-time
+code ("your verification code is 482913") and a card number that passes the Luhn check. The rest of the turn is
+stored as said. The same default applies to `Memory.update`, `Mem0Memory`, `llmslim serve` (the chat endpoint
+included) and the `remember` tool of `llmslim mcp`.
+
+**Why.** A memory is read back into prompts that go to a model provider, and it sits in a database file. An
+evaluation of LLMSlim inside an agent found planted passwords and card numbers stored and recalled as said, and the
+integrator had to write a guard in front of every `add`. That guard is now the default.
+
+**What does not change.** Text with none of these values is stored byte for byte as before. Personal identifiers
+(national and tax ids, bank details) are not masked unless you ask. Turns already in a store are not touched.
+`Memory.add` still returns a list of the stored turns; it now also has `screened`, which says what was masked.
+
+**What to do.**
+
+- Nothing, if your app should not keep credentials. Check `added.screened` (or `"screened"` in the answer to
+  `POST /v1/memories`) if you want to tell the user that something was masked.
+- To store text exactly as 0.12 did: `Memory(..., screen=False)`, `llmslim serve --screen off`,
+  `llmslim mcp --screen off`, or `LLMSLIM_SCREEN=off`.
+- To keep one kind, for an assistant that is asked to remember the wifi password, take it out of the set:
+  `Memory(..., screen=Screen(mask=Screen.DEFAULT - {"password"}))`.
+- To mask more, or to refuse turns: `Screen(mask=Screen.DEFAULT | Screen.PERSONAL)`, `Screen(refuse={"card"})`, or a
+  function of your own. See [Screening what is stored](MEMORY.md#screening-what-is-stored).
+- To screen turns stored by 0.12: `for item in memory.get_all(user_id=...): memory.update(item.id, item.content)`.
+- Re-record any test that stores one of these values and compares the stored text, or use a value that is not a
+  credential.
+
+The screen is pattern matching. It is a safety net, not a guarantee that no secret is stored, and it can mask a value
+that was not a secret (a literal password in a code sample, say). `added.screened` says where.
 
 ## Names that left `__all__`
 
@@ -261,12 +296,14 @@ Re-record any test that compares search output byte for byte.
 ## What does not change
 
 - **Stored memory.** SQLite files and Postgres tables written by 0.12 open in 1.0 as they are.
-- **Signatures.** Apart from the `date_format` default, every change to a public signature adds a keyword with a
-  default: `Memory.search(..., explain=False)`, `MemoryContext.explanation` and `create_app(..., allowed_hosts=None,
-  chat=None)`.
-- **MCP.** The tools of `llmslim mcp`, their input and output schemas and their hints are unchanged.
+- **Signatures.** Apart from the `date_format` and `screen` defaults, every change to a public signature adds a
+  keyword with a default: `Memory.search(..., explain=False)`, `MemoryContext.explanation`, `Memory(..., screen=True)`,
+  `Memory.add(..., screen=None)`, `Memory.update(..., screen=None)` and `create_app(..., allowed_hosts=None,
+  chat=None)`. `Memory.add` returns an `AddedTurns`, which is a list of the stored turns as before.
+- **MCP.** The tools of `llmslim mcp`, their input and output schemas and their hints are unchanged. The text
+  `remember` answers with says when a value was masked.
 - **HTTP and the command line.** Every route, request field and flag of 0.12 is still there. 1.0 adds routes, fields
-  and flags, and six `LLMSLIM_*` environment variables.
+  and flags, and seven `LLMSLIM_*` environment variables.
 
 Some of what 1.0 adds is experimental and may change in a minor release: `llmslim proxy` and `llmslim wrap`, the chat
 endpoint of `llmslim serve`, and `llmslim mcp --transport http` ([API stability](API_STABILITY.md#experimental)).

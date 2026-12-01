@@ -33,7 +33,15 @@ from ._fit import fit_text
 from ._local_http import BearerKeys, HostGuard, policy_for
 from .memory import Memory, MemoryItem
 from .memory._errors import UNAVAILABLE_MESSAGE, store_unavailable
-from .server import MAX_BODY_BYTES, allowed_hosts_from, api_keys_from, is_loopback, open_memory
+from .server import (
+    MAX_BODY_BYTES,
+    add_screen_argument,
+    allowed_hosts_from,
+    api_keys_from,
+    is_loopback,
+    open_memory,
+    screen_from,
+)
 
 DEFAULT_DB = Path.home() / ".llmslim" / "memory.db"
 DEFAULT_USER = "default"
@@ -134,7 +142,8 @@ def build_server(
         )
     )
     def remember(text: str, role: str = "user", session: Optional[str] = None) -> str:
-        """Store a message in long-term memory, word for word.
+        """Store a message in long-term memory, word for word. Passwords, keys, one-time codes and card numbers are
+        masked first, and the answer says so.
 
         Args:
             text: The message to keep, in the speaker's own words.
@@ -150,8 +159,17 @@ def build_server(
                 agent_id=agent_id,
                 run_id=session or None,
             )
+        # What the screen did, by kind only: the model is told a value was masked, never shown it again.
+        screened = getattr(items, "screened", ())
+        kinds = ", ".join(
+            f"{count} {kind}" for entry in screened for kind, count in sorted(entry.found.items())
+        )
         if not items:
+            if screened:
+                return f"Not stored: the screen refused the message ({kinds or 'its own rule'})."
             return "Nothing stored: the message was empty."
+        if screened:
+            return f"Stored as {items[0].id}, with sensitive values masked ({kinds or 'changed by the screen'})."
         return f"Stored as {items[0].id}."
 
     @server.tool(
@@ -423,6 +441,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--budget", type=int, default=2000, help="Default token budget for recall (default 2000)."
     )
+    add_screen_argument(parser)
     parser.add_argument(
         "--transport",
         choices=_TRANSPORTS,
@@ -482,6 +501,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.user_id, args.agent_id = _scope_id(args.user_id), _scope_id(args.agent_id)
     if args.user_id is None and args.agent_id is None:
         parser.error("--user-id or --agent-id must name whose memory this server holds")
+    try:
+        args.screen = screen_from(args.screen)
+    except ValueError as error:
+        parser.error(str(error))
     if args.transport == "http":
         return _serve_http(args, parser)
     http_only = [
@@ -497,7 +520,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ]
     if http_only:
         parser.error(f"{', '.join(http_only)} only apply with --transport http")
-    memory = open_memory(args.db, budget=args.budget, program="llmslim mcp")
+    memory = open_memory(args.db, budget=args.budget, program="llmslim mcp", screen=args.screen)
     server = build_server(memory, user_id=args.user_id, agent_id=args.agent_id)
     server.run("stdio")
     return 0
@@ -542,7 +565,7 @@ def _serve_http(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
         import uvicorn
     except ImportError as error:  # pragma: no cover - uvicorn comes with the MCP SDK
         raise _missing_mcp() from error
-    memory = open_memory(args.db, budget=args.budget, program="llmslim mcp")
+    memory = open_memory(args.db, budget=args.budget, program="llmslim mcp", screen=args.screen)
     server = build_server(memory, user_id=args.user_id, agent_id=args.agent_id)
     app = http_app(
         server, api_keys=keys, allowed_hosts=allowed_hosts_from(args.allowed_host), path=endpoint

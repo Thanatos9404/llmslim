@@ -331,7 +331,7 @@ def test_a_keyless_server_answers_loopback_names(memory, host):
 
 def test_a_keyless_server_refuses_dns_rebinding(memory):
     # A page on attacker.example that rebinds its name to 127.0.0.1 reaches the server with its own Host header.
-    memory.add("My bank PIN is 4921.", user_id="default")
+    memory.add("My locker number is 4921.", user_id="default")
     client = TestClient(create_app(memory))
     for host in ("attacker.example:8080", "attacker.example", "192.168.1.4:8080", ""):
         for method, path in (("get", "/v1/memories?user_id=default"), ("get", "/healthz")):

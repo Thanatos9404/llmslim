@@ -701,3 +701,22 @@ def test_warmup_leaves_results_as_they_are():
     before = fit_text(text, 300, "Which region was slow?")
     warmup()
     assert fit_text(text, 300, "Which region was slow?") == before
+
+
+# ----------------------------------------------------------------------------- JSON too deep to write back
+
+
+@pytest.mark.parametrize("stage", ["_related", "_render"])
+def test_json_that_parses_but_is_too_deep_to_write_out_takes_the_text_path(monkeypatch, stage):
+    """How deep Python can read and write JSON differs between versions; whichever step gives up, fit falls back."""
+    import llmslim._json_output as json_output
+
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    text = calendar()
+    expected = as_text(text, 900, QUESTION)
+    monkeypatch.setattr(json_output, stage, too_deep)
+    assert shorten_json(text, 900, QUESTION) is None
+    assert fit_text(text, 900, QUESTION) == expected
+    assert shorten_tool_output(text, QUESTION, compress_json=True) is not None

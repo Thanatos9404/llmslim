@@ -202,7 +202,7 @@ def shorten_json(text: str, budget: int, query: Optional[str] = None) -> Optiona
         >>> print("\\n".join(short.splitlines()[:3]))
         JSON list at .events: 200 items, one per line; the 1 related to the call are whole, the others show their short fields.
         Around the list: {"next":null}
-        {"id":0,"title":"Review 0","notes":"Bring the slides. Bring the slides. Bring t…"}
+        {"id":0,"title":"Review 0"}
     """
     if budget <= 0:
         raise ValueError("budget must be a positive number of tokens")

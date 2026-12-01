@@ -36,6 +36,8 @@ do, every name that left an `__all__` and where to import it from now, and how t
 - **`Memory.search` brings a correction along with what it corrects.** A request or preference can be followed by a
   `  - [date] later: ...` line (see Fixed).
 - **`fit` stays within about 2% of its budget for any text,** and cuts text that compression can't shrink that far.
+- **`fit` reads JSON.** JSON with a list comes back as one compact line per item, not as a cut of the JSON text
+  (see Changed). Text that is not JSON is fitted exactly as before.
 
 ### Breaking
 - **Python 3.10 or newer is required.** Python 3.9 is no longer supported: it reached end of life in October 2025,
@@ -186,6 +188,28 @@ do, every name that left an `__all__` and where to import it from now, and how t
   annotations: `render_context_item` (an item in its provenance boundary, as the planner renders it),
   `rendered_token_count` (the tokens of that rendering) and `compile_cache_plan` (the cache plan of a prepared
   request).
+- **The tool-output functions are public.** `llmslim` now exports what the MCP server, `llmslim serve`, the proxy
+  and the LangChain middleware use on long text, with docstrings, type annotations and signatures that stay for
+  all of 1.x (`docs/API_STABILITY.md`):
+  - `fit_text(text, budget, query=None)` fits any text to a token budget, at most 2% over;
+  - `shorten_tool_output(text, query=None, *, min_tokens=1500, keep_ratio=0.35, min_keep=1000, hint=...,
+    compress_json=False)` shortens one long tool output, with a note, and returns `(new_text, tokens_before,
+    tokens_after)` or `None`; `TOOL_HINT` is the note's last sentence for tool calls;
+  - `shorten_json(text, budget, query=None)` shortens JSON with a list, one item per line, or returns `None`,
+    and `is_json(text)` says whether a text is one JSON object or array.
+
+  They were importable only from `llmslim._fit`, `llmslim._tool_output` and `llmslim._json_output`. Those paths
+  still import the same functions, and `llmslim.mcp_server.fit_text` is the same function too. Two edges are now
+  defined: `shorten_json` raises `ValueError` for a budget that is not positive, as `fit_text` does, and
+  `shorten_tool_output` no longer raises when `keep_ratio` and `min_keep` leave nothing to keep. The public API
+  snapshot and the API reference gain the six names (with `warmup`, below); nothing else in them changes.
+- **`llmslim.warmup()`** pays the one-time costs of the first `compress`, `fit_text` or `shorten_tool_output`
+  ahead of time: it loads the token counter and the modules that `import llmslim` leaves for later, by running
+  each function once on a few built-in lines. Call it when a service starts. It calls no model, a second call
+  returns at once, and it is safe from any thread.
+- **`benchmarks/cold_start.py`** measures the first call in a new process, the same call warm, and the
+  process's memory, for this checkout and optionally another one run in turn. The README's new Cold start
+  section is its output.
 - **Signed releases with an SBOM.** For each release, the release workflow now:
   - attests every wheel and sdist with SLSA build provenance and an SBOM attestation (GitHub artifact attestations,
     signed through Sigstore);
@@ -276,6 +300,28 @@ do, every name that left an `__all__` and where to import it from now, and how t
   machines" section of `docs/MCP.md` and the README. `tests/fixtures/public_api.json` now records `llmslim mcp`'s
   `--transport`, `--host`, `--port`, `--path`, `--api-key` and `--allowed-host` as experimental, as it already did the
   chat endpoint's flags of `llmslim serve`. No flag or behaviour changes.
+- **`fit` reads JSON, so a fact deep inside single-line JSON survives.** `fit_text`, the MCP tool `fit_context`
+  and `POST /v1/context/fit` compressed JSON as text. For JSON on one line, as most APIs return it, that kept the
+  start of the line and lost the rest. Now a text over its budget that is one JSON object or array with a list
+  of three or more items (the document itself, or a list one or two keys inside it) goes to the JSON shortener:
+  - every item of the longest list stays, as one compact line with its short fields, and the items that share
+    words with `query` stay whole;
+  - items are dropped, from the middle and by name, only when even the compact lines don't fit;
+  - the budget holds as before, at most 2% over for any input: a result that runs over is tried again with a
+    smaller aim, then cut.
+
+  Text that is not JSON takes the path it always took and gives the same bytes: prose, logs, code, tables,
+  markup, text that only starts like JSON, JSON Lines, JSON cut short, and JSON without such a list.
+  `tests/test_tool_output_api.py` compares the two paths over a varied sample. `shorten_tool_output` and the
+  proxy still leave JSON alone unless `compress_json` is on. A known limit: without a query, when the compact
+  lines don't fit, each item is reduced to its identifying fields (`id`, `name`, `title`, `status`, dates), so a
+  fact in another field is kept only if the query names it. `docs/UPGRADING.md` has an example.
+- **The JSON shortener does work in proportion to the budget, not to the number of items.** It counted the
+  tokens of every item at every level of compaction, so a 1 MB list of 60,000 short items took 60,000 calls of
+  the tokenizer several times over. It now counts only the lines that can still be kept. Its output is the
+  same: 37,500 results on 1,500 generated documents match the previous code. JSON nested too deeply to read or
+  to write back, and half of a surrogate pair written as an escape, no longer raise or give text that can't be
+  encoded as UTF-8: the first is shortened as text, the second is written back as its escape.
 - **A database that is down is a clean, retryable error.** When Postgres or MongoDB can't be reached (restarting, a
   network cut), `llmslim serve` answers a 503 with `"type": "store_unavailable"` and `Retry-After: 5`, and logs one
   line with the error's type; it used to answer a plain-text 500 and log a traceback. The `llmslim mcp` tools fail
@@ -479,6 +525,23 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
   for 1 MB of prose with a 30,000-word vocabulary. The matrix now stays sparse and each chunk's rows are made dense
   when they are read: 180 MB or less in each of those cases. The rows hold the same values, so the output is the
   same, byte for byte. A custom embedding backend is read through its `encode` as before.
+- **The first call in a process no longer imports scikit-learn.** The default TF-IDF backend called scikit-learn's
+  `TfidfVectorizer`, so the first compression in a process imported scikit-learn and SciPy. On the laptop the
+  README names, the first `compress`, `fit_text` or `shorten_tool_output` in a new process took 2.2 to 2.3 s
+  before and takes 22 to 49 ms now with the base install (2.3 s and 123 to 172 ms with tiktoken, which loads its
+  encoding on the first count), and the process's memory after that call went from 123 MB to 41 MB (156 MB to 75
+  MB with tiktoken).
+  The backend now computes the vectors with NumPy alone, following scikit-learn step by step (the same tokens,
+  stop words, vocabulary order, idf and row norms):
+  - the matrix equals scikit-learn's to the last bit on every corpus in `tests/test_embeddings_tfidf.py`, with
+    scikit-learn 1.9.1 and 1.7.2, and compression keeps the same sentences as with a scikit-learn backend;
+  - 5,023 compression, fit and tool-output results on 279 texts were compared between main and this change: the
+    only ones that differ are the JSON documents that `fit` now reads as JSON (see Changed);
+  - warm calls are no slower, and `import llmslim` takes what it took: the new public names load on first use;
+  - scikit-learn stays a dependency: `rank_tools` (experimental) and the rewrite validator import it when they
+    are called. Its English stop-word list is reproduced in `llmslim/embeddings.py` with its BSD license.
+
+  The README has the cold-start numbers next to the warm ones, with the machine and the method.
 - **The chat endpoint (experimental) handles more of what an upstream or a client sends.**
   - **A key cut across two chunks of a stream.** Each chunk of a streamed answer was checked for the upstream key
     on its own, so a key the upstream echoed across two chunks reached the client. The end of a chunk that could be

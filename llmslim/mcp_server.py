@@ -255,12 +255,13 @@ def build_server(
         text: str, budget: int = 2000, query: Optional[str] = None, model: Optional[str] = None
     ) -> str:
         """Shrink a long text (a document, log or tool output) to a token budget, keeping the parts that answer
-        the query, in their original order. Text that already fits comes back unchanged.
+        the query, in their original order. JSON with a list keeps every item of the list as one compact line,
+        and the items that match the query whole. Text that already fits comes back unchanged.
 
         Args:
             text: The text to shrink.
             budget: Tokens to shrink it to; the result may be up to 2% over.
-            query: Optional question; the parts that answer it are kept first.
+            query: Optional question; the parts (or the JSON items) that answer it are kept first.
             model: Optional name of the model that will read the result, such as "claude-sonnet-4-5" or "gpt-4o",
                 so the budget is counted in that model's tokens. Defaults to the server's setting.
         """

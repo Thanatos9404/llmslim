@@ -7,6 +7,9 @@ Quickstart:
     >>> print(result.detailed_summary())
 """
 
+import importlib
+from typing import TYPE_CHECKING, Any
+
 from .adapters import (
     generic_request,
     make_openai_agents_input_filter,
@@ -88,6 +91,33 @@ from .tokens import (
     use_token_counter,
 )
 
+if TYPE_CHECKING:
+    from ._fit import fit_text
+    from ._json_output import is_json, shorten_json
+    from ._tool_output import TOOL_HINT, shorten_tool_output
+    from ._warmup import warmup
+
+# The tool-output functions are imported when they are first used, so that ``import llmslim`` takes no
+# longer than it did before they were public. ``from llmslim import fit_text`` works as for any other name.
+_ON_FIRST_USE = {
+    "fit_text": "_fit",
+    "is_json": "_json_output",
+    "shorten_json": "_json_output",
+    "TOOL_HINT": "_tool_output",
+    "shorten_tool_output": "_tool_output",
+    "warmup": "_warmup",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module = _ON_FIRST_USE.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(f"{__name__}.{module}"), name)
+    globals()[name] = value
+    return value
+
+
 __version__ = "0.12.0"
 
 __all__ = [
@@ -102,6 +132,12 @@ __all__ = [
     "get_mode",
     "compress_chat_messages",
     "compress_documents",
+    "fit_text",
+    "shorten_tool_output",
+    "TOOL_HINT",
+    "shorten_json",
+    "is_json",
+    "warmup",
     "estimate_cost_savings",
     "list_supported_models",
     "CostEstimate",

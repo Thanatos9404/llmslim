@@ -340,7 +340,7 @@ Modern LLM systems suffer from the **Context Window Dilemma**:
 
 | Pillar | How LLMSlim Solves It |
 | :--- | :--- |
-| **🏎️ Ultra-Low Overhead** | Pure Python + NumPy/Scikit-learn. Median **0.026 ms** per sample (p95 1.889 ms) in the 24-sample, mostly short-text [Phase 2 evaluation](benchmarks/reports/latest.md), with no model calls on the default path. Longer inputs take longer. |
+| **🏎️ Ultra-Low Overhead** | Pure Python + NumPy on the default path. Median **0.026 ms** per sample (p95 1.889 ms) in the 24-sample, mostly short-text [Phase 2 evaluation](benchmarks/reports/latest.md), with no model calls on the default path. Longer inputs take longer, and so does the first call in a process: see [Cold start](#cold-start). |
 | **🔒 Deterministic by Default** | The default extractive mode only selects sentences from your input, so output is reproducible and contains no generated text. It can still drop a fact you need, so check results for your use case. Rewrite and hybrid modes call your own LLM. |
 | **🛡️ Provenance Security** | `ContextRole` hierarchy isolates untrusted RAG/tool text so prompt injections cannot escalate to `system` priority. |
 | **🧩 Contract-Safe Tool Schemas** | Canonical JSON normalization, SHA-256 contract fingerprints, and zero execution rewrites for agent tooling. |
@@ -680,6 +680,45 @@ the counter.
 
 Without tiktoken, the first default count logs one warning for the process. `LLMSLIM_QUIET_TOKENIZER=1` turns it
 off.
+
+---
+
+### 6. Fit Text and Tool Output for an Agent
+
+The functions the MCP server, `llmslim serve` and the proxy use on long text are public, for an agent runtime that
+calls them itself:
+
+```python
+import llmslim
+from llmslim import TOOL_HINT, fit_text, shorten_tool_output
+
+llmslim.warmup()  # optional, at start-up: pays the first call's one-time costs now
+
+# Any text to a token budget, at most 2% over: a document, a log, JSON.
+context = fit_text(long_text, 2000, query="Why did the nightly backup fail?")
+
+# One tool output, shortened once when it arrives, with a note that tells the model so.
+shortened = shorten_tool_output(tool_output, query="backup status", hint=TOOL_HINT)
+if shortened is not None:  # None: short enough already, or JSON, which is left alone by default
+    tool_output, tokens_before, tokens_after = shortened
+```
+
+- **`fit_text(text, budget, query=None, *, token_counter=None)`** returns text that fits as it is. Logs keep their errors and mark what was
+  left out, and prose keeps the parts that answer the query, in order. JSON with a list (even on a single line) keeps
+  every item of the list as one compact line and the items that match the query whole, so a fact deep inside an API
+  response survives. The MCP tool `fit_context` and `POST /v1/context/fit` return the same text.
+- **`shorten_tool_output(text, query=None, ...)`** leaves output of 1,500 tokens or fewer alone and keeps about 35%
+  of longer output, never aiming below 1,000 tokens. Pass `compress_json=True` to shorten JSON too, which uses
+  `shorten_json(text, budget, query=None)`. `is_json(text)` says whether a text is one JSON object or array.
+- **Without a query, JSON keeps short fields, not meaning.** When the compact lines don't fit the budget, each item
+  is reduced to its identifying fields (`id`, `name`, `title`, `status`, dates and the like), and then items are
+  dropped from the middle, by name. Pass the question or the tool call as `query` to keep the items it is about.
+- **Budgets in your model's tokens.** `fit_text`, `shorten_tool_output` and `shorten_json` take `token_counter`
+  (a model name such as `"claude-sonnet-4-5"`, or a function), as in
+  [the section above](#5-token-budgets-for-the-model-you-use). JSON is counted with it too.
+- **Nothing here calls a model.** The same input and options always give the same text.
+
+The first call in a process is slower than the rest: see [Cold start](#cold-start).
 
 ---
 
@@ -1103,6 +1142,63 @@ was not run without both explicit opt-in and credentials.
 
 ---
 
+### Cold start
+
+The latency figures in this README are for a warm process. The first call in a new process also pays for
+one-time work. Up to 0.12.0 that was mostly importing scikit-learn and SciPy for the default TF-IDF vectors,
+which took seconds and about 80 MB. The default path no longer imports them: it computes the same vectors
+with NumPy. What is left is loading the token counter and a few modules, and `llmslim.warmup()` pays that
+ahead of time, at start-up.
+
+**`pip install llmslim` (tokens are estimated):**
+
+| | Before (main at 3d2ee37) | Now |
+|---|---|---|
+| First `compress` | 2,269 (2,197 to 2,453) ms | 48 (46 to 54) ms |
+| First `compress` with a query | 2,189 (2,145 to 2,511) ms | 22 (21 to 26) ms |
+| First `fit_text` | 2,214 (2,163 to 2,493) ms | 47 (45 to 79) ms |
+| First `shorten_tool_output` | 2,186 (2,148 to 2,451) ms | 49 (45 to 87) ms |
+| The same `fit_text` call, warm | 33 (32 to 39) ms | 32 (32 to 44) ms |
+| Memory (RSS) after `import llmslim` | 39 (38 to 40) MB | 39 (38 to 40) MB |
+| Memory (RSS) after the first `fit_text` | 123 (121 to 124) MB | 41 (41 to 41) MB |
+| `llmslim.warmup()` | not available | 21 (21 to 36) ms |
+| First `fit_text` after `warmup()` | not available | 34 (32 to 47) ms |
+
+**With tiktoken (`llmslim[fast-tokens]`, and the `mcp`, `server` and `proxy` extras), which loads its
+encoding on the first count:**
+
+| | Before (main at 3d2ee37) | Now |
+|---|---|---|
+| First `compress` | 2,309 (2,282 to 2,420) ms | 149 (146 to 155) ms |
+| First `compress` with a query | 2,258 (2,219 to 2,360) ms | 123 (121 to 148) ms |
+| First `fit_text` | 2,294 (2,265 to 2,323) ms | 166 (162 to 173) ms |
+| First `shorten_tool_output` | 2,294 (2,260 to 2,433) ms | 172 (168 to 183) ms |
+| The same `fit_text` call, warm | 53 (53 to 55) ms | 53 (53 to 55) ms |
+| Memory (RSS) after `import llmslim` | 39 (38 to 40) MB | 39 (38 to 40) MB |
+| Memory (RSS) after the first `fit_text` | 156 (156 to 157) MB | 75 (74 to 76) MB |
+| `llmslim.warmup()` | not available | 122 (120 to 123) ms |
+| First `fit_text` after `warmup()` | not available | 53 (53 to 57) ms |
+
+- **How it was measured.** Each cell is the median (lowest to highest) of 12 new Python processes, one
+  function per process, with the two versions run in turn. `compress` shortens 160 sentences of prose to half;
+  `fit_text` and `shorten_tool_output` take a 1,500-line log. The first-call time includes every import the
+  call triggers. [`benchmarks/cold_start.py`](benchmarks/cold_start.py) is the script:
+  `python -m benchmarks.cold_start --compare <another checkout>`, with `--no-tiktoken` for the first table.
+- **The machine.** A laptop: 13th Gen Intel Core i5-13420H (8 cores, 12 threads), 16 GB of memory, Windows 11,
+  Python 3.12.5, NumPy 2.5.5, scikit-learn 1.9.1, with the files already in the operating system's cache.
+  Expect other numbers on other hardware, and a slower first call when the files are read from disk for the
+  first time. In an earlier run with the laptop busy, the first call took 2.3 to 9 s before and 0.03 to 0.4 s now.
+- **`import llmslim` itself is unchanged:** a median of 411 ms before and 406 ms now in 12 processes that only
+  import it, and 447 ms and 448 ms in a separate run of 80 new processes each, taken in turn.
+  The new public names load on first use.
+- **With NLTK installed (the `nlp` and `all` extras), the first call is still slow.** Sentence splitting tries
+  NLTK first, and `import nltk` loads scikit-learn and SciPy itself: 3.7 s on this laptop. The tables are for an
+  environment without NLTK. `llmslim.warmup()` pays that import at start-up too.
+- **Still paid on first use, outside this table:** `llmslim.memory` (its first search), and any embedding or
+  reranking model you opt into. `rank_tools` (experimental) and the rewrite validator still import
+  scikit-learn when they are called.
+
+---
 ## 🖥️ Command-Line Interface (CLI)
 
 Compress files, streams, or prompts directly from your terminal:

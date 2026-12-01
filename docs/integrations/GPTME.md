@@ -48,7 +48,7 @@ a summary.
 
 gptme imports the plugins of all installed packages at startup unless you keep
 a `[plugins] enabled = [...]` allowlist, so with llmslim installed gptme also
-imports llmslim (and NumPy and scikit-learn) when it starts.
+imports llmslim (and NumPy) when it starts.
 
 ## Example
 

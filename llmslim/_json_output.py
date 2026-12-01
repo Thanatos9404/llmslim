@@ -16,18 +16,28 @@ The output is deterministic. Nothing here calls a model.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from .focus import terms
-from .tokens import count_tokens
+from .tokens import TokenCounter, _with_token_counter, count_tokens
 
 _SHORT = 80  # characters a string keeps in a compact item
 _MIN_ITEMS = 3  # smaller lists aren't worth restructuring
 _WHOLE_SHARE = 0.5  # share of the budget that related items may use whole
 
+# JSON allows half of a surrogate pair on its own ("\ud83d"). Python reads it, but it can't be encoded as UTF-8, so
+# it is written back the way JSON writes it.
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _escaped(text: str) -> str:
+    if _SURROGATE.search(text) is None:
+        return text
+    return _SURROGATE.sub(lambda match: f"\\u{ord(match.group()):04x}", text)
+
 
 def _dumps(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return _escaped(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
 # Fields that identify an item, kept at the tightest level.
@@ -118,81 +128,205 @@ def _largest_list(
     return best
 
 
+_NOT_JSON = object()
+
+
+def _parse(text: str) -> Any:
+    """``text`` parsed, when it is a JSON object or array (surrounding whitespace allowed), else ``_NOT_JSON``."""
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "[{":
+        return _NOT_JSON
+    try:
+        return json.loads(stripped)
+    except (ValueError, RecursionError):  # RecursionError: nested deeper than Python can parse
+        return _NOT_JSON
+
+
 def is_json(text: str) -> bool:
-    """Whether ``text`` is a JSON object or array."""
-    stripped = text.strip()
-    if not stripped or stripped[0] not in "[{":
-        return False
-    try:
-        json.loads(stripped)
-    except ValueError:
-        return False
-    return True
+    """Whether ``text`` is a JSON object or array.
+
+    Surrounding whitespace is allowed. A JSON scalar (``"text"``, ``42``, ``true``, ``null``), text that only
+    starts like JSON, several JSON documents one after another (JSON Lines) and JSON nested too deeply for Python
+    to parse all give ``False``. The text is parsed to find out, so the time grows with its length.
+
+    Args:
+        text: The text to check.
+
+    Returns:
+        ``True`` when the whole of ``text`` is one JSON object or array. It never raises.
+
+    Example:
+        >>> from llmslim import is_json
+        >>> is_json('{"events": []}'), is_json("[1, 2"), is_json("42")
+        (True, False, False)
+    """
+    return _parse(text) is not _NOT_JSON
 
 
-def shorten_json(text: str, budget: int, query: Optional[str] = None) -> Optional[str]:
-    """``text`` (JSON) shortened to about ``budget`` tokens, or ``None`` when it isn't JSON with a list worth shortening."""
-    stripped = text.strip()
-    if not stripped or stripped[0] not in "[{":
-        return None
-    try:
-        data = json.loads(stripped)
-    except ValueError:
+@_with_token_counter
+def shorten_json(
+    text: str,
+    budget: int,
+    query: Optional[str] = None,
+    *,
+    token_counter: Union[TokenCounter, str, None] = None,
+) -> Optional[str]:
+    """Shorten a JSON document to about ``budget`` tokens without silently dropping list items.
+
+    The longest list in the document (the document itself, or a list one or two keys inside it, as in
+    ``{"items": [...]}`` or ``{"data": {"items": [...]}}``) is written one item per line:
+
+    - every item stays, in a compact form with its short fields (ids, names, titles, states, dates, numbers and
+      flags; long text is cut to its first words, and nested lists and objects are summarized);
+    - the items that share the most words with ``query`` stay whole, in up to half of the budget;
+    - only when even the compact lines don't fit are items dropped, from the middle, with a line that says how
+      many and names them.
+
+    The result starts with a line that describes the list, then the document's other top-level fields, compacted.
+    It is text for a model to read, not JSON. It is deterministic and calls no model.
+
+    Args:
+        text: A JSON object or array (surrounding whitespace allowed).
+        budget: Tokens to aim for, in the tokens ``token_counter`` counts. The result is about this size, not a hard
+            bound: the first lines and the dropped-items line can take it over. :func:`fit_text` holds JSON to
+            its budget.
+        query: Optional words (a question, or the call that produced the JSON) that pick the items kept whole.
+        token_counter: How to count tokens: a model name or a function from text to a number of tokens (see
+            :func:`llmslim.tokens.token_counter_for`). Without it, the counter :func:`use_token_counter` made
+            active, else the default count.
+
+    Returns:
+        The shortened text, or ``None`` when there is nothing to shorten this way: ``text`` is not a JSON object
+        or array (see :func:`is_json`), it has no list of three or more items at those levels, or it is nested
+        too deeply to write out. A caller then shortens it as text, as :func:`fit_text` does.
+
+    Raises:
+        ValueError: If ``budget`` is not positive.
+
+    Example:
+        >>> import json
+        >>> from llmslim import shorten_json
+        >>> events = [{"id": i, "title": f"Review {i}", "notes": "Bring the slides. " * 40} for i in range(200)]
+        >>> events[150]["title"] = "Dentist, 4 pm"
+        >>> short = shorten_json(json.dumps({"events": events, "next": None}), 3000, query="dentist")
+        >>> print("\\n".join(short.splitlines()[:3]))
+        JSON list at .events: 200 items, one per line; the 1 related to the call are whole, the others show their short fields.
+        Around the list: {"next":null}
+        {"id":0,"title":"Review 0"}
+    """
+    if budget <= 0:
+        raise ValueError("budget must be a positive number of tokens")
+    shorten = _shortener(text, query)
+    return None if shorten is None else shorten(budget)
+
+
+def _shortener(text: str, query: Optional[str] = None) -> Optional[Callable[[int], Optional[str]]]:
+    """A function of the budget that shortens ``text`` as :func:`shorten_json` does, or ``None`` when ``text`` is
+    not JSON with a list to shorten.
+
+    What doesn't depend on the budget (parsing, finding the list, scoring every item against the query) is done
+    once, here, so a caller that tries several budgets, as :func:`fit_text` does, pays for it once. The function
+    gives ``None`` for a document nested too deeply to write back out.
+    """
+    data = _parse(text)
+    if data is _NOT_JSON:
         return None
     found = _largest_list(data)
     if found is None:
         return None
     path, items = found
+    try:
+        ranked = _related(items, query)
+        envelope = _envelope(data, path)
+    except RecursionError:
+        return None
+
+    def shorten(budget: int) -> Optional[str]:
+        try:
+            return _escaped(_render(path, items, ranked, envelope, budget))
+        except RecursionError:
+            return None
+
+    return shorten
+
+
+def _related(items: List[Any], query: Optional[str]) -> List[int]:
+    """The positions of the items that share a word with ``query``, the ones that share the most first."""
+    from .focus import (
+        terms,  # here, so that importing llmslim does not load query-focused selection
+    )
+
     wanted = set(terms(query)) if query else set()
+    if not wanted:
+        return []
+    scores = [len(wanted & set(terms(_dumps(item)))) for item in items]
+    return sorted((i for i in range(len(items)) if scores[i] > 0), key=lambda i: (-scores[i], i))
 
-    def related(item: Any) -> int:
-        return len(wanted & set(terms(_dumps(item)))) if wanted else 0
 
-    scores = [related(item) for item in items]
-    ranked = sorted((i for i in range(len(items)) if scores[i] > 0), key=lambda i: (-scores[i], i))
+def _render(
+    path: Tuple[Any, ...], items: List[Any], ranked: List[int], envelope: str, budget: int
+) -> str:
+    """The list as lines within ``budget`` tokens. Tokens are counted only for lines that can still be kept, so
+    the work is bounded by the budget, not by the number of items (60,000 short items cost 60,000 dictionary
+    lookups, not 60,000 calls of the tokenizer for each level)."""
     whole: Dict[int, str] = {}
     used = 0
     for index in ranked:
+        if used + 1 > budget * _WHOLE_SHARE:  # full: no line is shorter than one token
+            break
         line = _dumps(items[index])
         cost = count_tokens(line)
         if used + cost > budget * _WHOLE_SHARE:
             continue
         whole[index] = line
         used += cost
-    envelope = _envelope(data, path)
-    overhead = count_tokens(envelope) + 30  # the header line
-    for limit, identity_only in _LEVELS:
-        lines = [
-            whole.get(index) or _dumps(_compact(item, limit, identity_only))
-            for index, item in enumerate(items)
-        ]
-        if sum(count_tokens(line) for line in lines) + overhead <= budget:
-            break
+    room = budget - count_tokens(envelope) - 30  # 30: the header line
 
-    # Drop from the middle, never related items, until the list fits.
-    keep = list(range(len(lines)))
-    costs = [count_tokens(line) for line in lines]
-    total = sum(costs) + overhead
+    def compact(index: int, limit: int, identity_only: bool) -> str:
+        return whole.get(index) or _dumps(_compact(items[index], limit, identity_only))
+
+    # The roomiest level at which every item fits.
+    lines: Dict[int, str] = {}
     dropped: List[int] = []
-    middle = len(keep) // 2
-    order = sorted((i for i in keep if i not in whole), key=lambda i: (abs(i - middle), i))
-    for index in order:
-        if total <= budget:
+    for limit, identity_only in _LEVELS:
+        lines, total = {}, 0
+        for index in range(len(items)):
+            line = compact(index, limit, identity_only)
+            total += count_tokens(line)
+            if total > room:
+                break
+            lines[index] = line
+        else:
             break
-        dropped.append(index)
-        total -= costs[index]
-    dropped_set = set(dropped)
+    else:
+        # None: at the tightest level, drop from the middle, never related items, until the list fits. What stays
+        # is the items farthest from the middle, so they are taken from the far end until the room runs out.
+        middle = len(items) // 2
+        order = sorted(
+            (i for i in range(len(items)) if i not in whole), key=lambda i: (abs(i - middle), i)
+        )
+        lines = dict(whole)
+        left = room - used
+        kept_from = len(order)
+        for position in range(len(order) - 1, -1, -1):
+            line = compact(order[position], limit, identity_only)
+            left -= count_tokens(line)
+            if left < 0:
+                break
+            lines[order[position]] = line
+            kept_from = position
+        dropped = sorted(order[:kept_from])
+
     body: List[str] = []
     marker_done = False
-    for index, line in enumerate(lines):
-        if index in dropped_set:
-            if not marker_done:
-                labels = [_label(items[i], i) for i in sorted(dropped)]
-                shown = ", ".join(labels[:12]) + (", …" if len(labels) > 12 else "")
-                body.append(f"… [{len(dropped)} more items not shown: {shown}]")
-                marker_done = True
-            continue
-        body.append(line)
+    for index in range(len(items)):
+        if index in lines:
+            body.append(lines[index])
+        elif not marker_done:
+            labels = [_label(items[i], i) for i in dropped[:12]]
+            shown = ", ".join(labels) + (", …" if len(dropped) > 12 else "")
+            body.append(f"… [{len(dropped)} more items not shown: {shown}]")
+            marker_done = True
     where = (
         "".join(f"[{key!r}]" if isinstance(key, int) else f".{key}" for key in path)
         or "(top level)"

@@ -138,14 +138,14 @@ class _SparseRows:
                 self._data, self._indices, self._indptr, self._columns, self._rows[index]
             )
         if isinstance(index, (int, np.integer)):
-            out = np.zeros(self._columns)
-            self._fill(out, int(self._rows[int(index)]))
-            return out
+            one = np.zeros(self._columns)
+            self._fill(one, int(self._rows[int(index)]))
+            return one
         picked = self._rows[np.asarray(index, dtype=np.intp)]
-        out = np.zeros((len(picked), self._columns))
+        several = np.zeros((len(picked), self._columns))
         for position, row in enumerate(picked):
-            self._fill(out[position], int(row))
-        return out
+            self._fill(several[position], int(row))
+        return several
 
     def dense(self) -> np.ndarray:
         return self[np.arange(len(self._rows))]

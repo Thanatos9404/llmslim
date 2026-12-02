@@ -81,6 +81,18 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cyclonedx-py environment \
             --pyproject pyproject.toml --mc-type library --output-reproducible --validate \
             --output-file "sbom/llmslim-${VERSION}.cdx.json" "$RUNNER_TEMP/sbom-env/bin/python"
+          # --output-reproducible leaves the serial number out, and actions/attest takes a CycloneDX document only if
+          # it has one. Give it one that depends on nothing but the package and its version.
+          python - "sbom/llmslim-${VERSION}.cdx.json" <<'PY'
+          import json, sys, uuid
+          path = sys.argv[1]
+          sbom = json.load(open(path, encoding="utf-8"))
+          root = sbom["metadata"]["component"]
+          sbom["serialNumber"] = uuid.uuid5(uuid.NAMESPACE_URL, f"pkg:pypi/{root['name']}@{root['version']}").urn
+          with open(path, "w", encoding="utf-8") as out:
+              json.dump(sbom, out, indent=2, ensure_ascii=False)
+              print(file=out)
+          PY
 
       - name: Check the SBOM describes this package and its dependencies
         env:
@@ -90,7 +102,18 @@ jobs:
           import json, os, re, tomllib
           project = tomllib.load(open("pyproject.toml", "rb"))["project"]
           path = f"sbom/llmslim-{os.environ['VERSION']}.cdx.json"
-          sbom = json.load(open(path))
+          text = open(path, encoding="utf-8").read()
+          sbom = json.loads(text)
+          # What actions/attest reads to tell a CycloneDX document from anything else: without all three it
+          # refuses the file, and the release stops before anything is published.
+          assert sbom.get("bomFormat") == "CycloneDX" and sbom.get("specVersion"), sorted(sbom)
+          assert re.fullmatch(r"urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", sbom.get("serialNumber", "")), sbom.get("serialNumber")
+          # The serial number was added after cyclonedx-py validated the file, so validate it again.
+          from cyclonedx.schema import SchemaVersion
+          from cyclonedx.validation.json import JsonStrictValidator
+          schema = SchemaVersion["V" + sbom["specVersion"].replace(".", "_")]
+          problem = JsonStrictValidator(schema).validate_str(text)
+          assert problem is None, problem
           root = sbom["metadata"]["component"]
           assert (root["name"], root["version"]) == ("llmslim", project["version"]), root
           canonical = lambda name: re.sub(r"[-_.]+", "-", name).lower()

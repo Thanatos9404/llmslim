@@ -529,6 +529,10 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
 - The proxy answers a path it can't forward (one starting with `//`) with a 400 instead of a 500.
 
 ### Fixed
+- **The release workflow can attest the SBOM.** The CycloneDX file is written with `--output-reproducible`, which
+  leaves out its serial number, and GitHub's attestation step takes a CycloneDX document only if it has one, so the
+  first run stopped before anything was published. The build now gives the file a serial number made from the
+  package name and version, validates it again, and checks for it on pull requests too.
 - **Token budgets ran over for Claude models.** Every budget was counted with tiktoken's `cl100k_base`, and the
   docstring of `count_tokens` called that a close match for Claude. It is an OpenAI encoding: in one measurement
   on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens it counted, so text fitted to a budget came out

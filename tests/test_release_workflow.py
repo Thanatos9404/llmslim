@@ -62,6 +62,10 @@ def test_the_sbom_is_built_validated_and_attached():
     runs = "\n".join(step.get("run", "") for step in BUILD["steps"])
     assert "cyclonedx-py environment" in runs and "--validate" in runs
     assert "sbom/llmslim-${VERSION}.cdx.json" in runs
+    # actions/attest refuses a CycloneDX document without a serial number, which --output-reproducible leaves out.
+    # The build job adds one and checks for it, so a pull request fails where a release would.
+    assert 'sbom["serialNumber"] = uuid.uuid5(' in runs
+    assert 'sbom.get("serialNumber", "")' in runs and "JsonStrictValidator" in runs
     (upload,) = _steps(BUILD, "actions/upload-artifact@")
     assert "sbom/" in upload["with"]["path"] and "dist/" in upload["with"]["path"]
     (release,) = _steps(PUBLISH, "softprops/action-gh-release@")

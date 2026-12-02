@@ -196,7 +196,9 @@ class SearchTrace:
                 status, reason, pool = "kept", None, None
                 found = []
             else:
-                pool = "user" if item.role == "user" else "reply"
+                # A role that ``shares`` named has a pool of its own, called by the role.
+                own = item.role == "user" or item.role in self.selection.roles
+                pool = item.role if own else "reply"
                 found = candidates.get(unit_of[item.id], [])
                 if item.id not in partial_of:
                     status, reason = "dropped", _drop_reason(found)

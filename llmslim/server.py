@@ -10,7 +10,8 @@ JSON API mirrors :class:`llmslim.memory.Memory`:
 ``PATCH  /v1/memories/{id}``          correct its ``content`` or ``metadata``
 ``DELETE /v1/memories/{id}``          delete one message
 ``DELETE /v1/memories?user_id=...``   delete a whole scope
-``POST   /v1/memories/search``        the messages that answer ``query`` within ``budget`` tokens (``explain`` says why)
+``POST   /v1/memories/search``        the messages that answer ``query`` within ``budget`` tokens (``explain`` says why;
+                                      ``fill``, ``min_relevance`` and ``shares`` as on ``Memory.search``)
 ``POST   /v1/context/fit``            shrink ``text`` to ``budget`` tokens around an optional ``query``
 ``POST   /v1/chat/completions``       OpenAI-compatible chat with memory, when started with an upstream (experimental)
 ``GET    /v1/models``                 the upstream's models, when started with an upstream (experimental)
@@ -324,6 +325,17 @@ def create_app(
         explain = payload.get("explain")
         if explain is not None and not isinstance(explain, bool):
             raise _HTTPError(400, "invalid_request", "explain must be true or false")
+        fill = payload.get("fill")
+        if fill is not None and not isinstance(fill, bool):
+            raise _HTTPError(400, "invalid_request", "fill must be true or false")
+        floor = payload.get("min_relevance")
+        if floor is not None and (isinstance(floor, bool) or not isinstance(floor, (int, float))):
+            raise _HTTPError(400, "invalid_request", "min_relevance must be a number from 0 to 1")
+        shares = payload.get("shares")
+        if shares is not None and not isinstance(shares, dict):
+            raise _HTTPError(
+                400, "invalid_request", "shares must be an object of a role and its share"
+            )
         counter = counter_of(payload.get("model"))
         context = await run_in_threadpool(
             lambda: memory.search(
@@ -333,6 +345,9 @@ def create_app(
                 since=payload.get("since"),
                 until=payload.get("until"),
                 explain=bool(explain),
+                fill=fill,
+                min_relevance=floor,
+                shares=shares,
                 token_counter=counter,
                 **_scope(payload),
             )
@@ -562,6 +577,20 @@ def build_parser() -> argparse.ArgumentParser:
     add_screen_argument(parser)
     parser.add_argument("--model", default=None, metavar="MODEL", help=_MODEL_HELP)
     parser.add_argument(
+        "--fill",
+        action="store_true",
+        help="Fill the budget of every search that does not say otherwise: what the matches leave goes to the remaining messages, as in 0.12 "
+        "and earlier. By default only messages that bear on the question are returned.",
+    )
+    parser.add_argument(
+        "--min-relevance",
+        type=float,
+        default=None,
+        metavar="SHARE",
+        help="Relevance floor from 0 to 1: return a message only when it scores at least this share of the best "
+        "match, and select from a history that would fit the budget too (default: no floor).",
+    )
+    parser.add_argument(
         "--allowed-host",
         action="append",
         default=[],
@@ -634,6 +663,17 @@ def chat_upstream_from(
     return ChatUpstream(args.upstream_url, api_key=key, **options)
 
 
+def search_defaults(args: argparse.Namespace, program: str) -> Dict[str, Any]:
+    """``--fill`` and ``--min-relevance`` as :class:`~llmslim.memory.Memory` options; a pair it refuses ends the
+    command with a one-line error."""
+    floor = args.min_relevance
+    if floor is not None and not 0 <= floor <= 1:
+        raise SystemExit(f"{program}: --min-relevance must be a number from 0 to 1")
+    if args.fill and floor is not None:
+        raise SystemExit(f"{program}: --fill and --min-relevance cannot be combined")
+    return {"fill": args.fill, "min_relevance": floor}
+
+
 def add_screen_argument(parser: argparse.ArgumentParser) -> None:
     """``--screen`` for a command that writes to memory (``llmslim serve``, ``llmslim mcp``, ``llmslim import``)."""
     parser.add_argument(
@@ -667,13 +707,21 @@ def open_memory(
     program: str,
     model: Optional[str] = None,
     screen: ScreenOption = True,
+    **options: Any,
 ) -> Memory:
     """The memory at ``--db`` for a command that serves it. A store that can't be opened (the database is down, the
     credentials are wrong, its extra is not installed) ends the command with a one-line error instead of a traceback,
     with the URL's password and secret options removed. ``model`` (``--model``) names the model whose tokens budgets
-    are counted in; ``None`` for the default count."""
+    are counted in; ``None`` for the default count. ``options`` are further options of
+    :class:`~llmslim.memory.Memory` (``search_defaults``)."""
     try:
-        return Memory(storage_target(db), budget=budget, token_counter=model or None, screen=screen)
+        return Memory(
+            storage_target(db),
+            budget=budget,
+            token_counter=model or None,
+            screen=screen,
+            **options,
+        )
     except Exception as error:
         message = f"{type(error).__name__}: {error}"
         if "://" in db:
@@ -699,6 +747,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if args.budget <= 0:
         raise SystemExit("--budget must be a positive number of tokens")
+    defaults = search_defaults(args, "llmslim serve")
     try:
         keys = api_keys_from(args.api_key)
         chat = chat_upstream_from(args)
@@ -716,7 +765,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raise _missing_server_extra() from error
     app = create_app(
         open_memory(
-            args.db, budget=args.budget, program="llmslim serve", model=args.model, screen=screen
+            args.db,
+            budget=args.budget,
+            program="llmslim serve",
+            model=args.model,
+            screen=screen,
+            **defaults,
         ),
         api_keys=keys,
         allowed_hosts=allowed_hosts_from(args.allowed_host),

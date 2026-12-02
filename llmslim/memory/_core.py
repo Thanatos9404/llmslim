@@ -530,6 +530,38 @@ def storage_target(db: str) -> Union[str, Path]:
     return path
 
 
+def _check_floor(fill: Any, min_relevance: Any) -> None:
+    """``fill`` and ``min_relevance`` as :class:`Memory` and :meth:`Memory.search` take them."""
+    if not isinstance(fill, bool):
+        raise TypeError("fill must be True or False")
+    if min_relevance is None:
+        return
+    if isinstance(min_relevance, bool) or not isinstance(min_relevance, (int, float)):
+        raise TypeError("min_relevance must be a number from 0 to 1")
+    if not 0 <= min_relevance <= 1:  # also false for NaN
+        raise ValueError("min_relevance must be a number from 0 to 1")
+    if fill:
+        raise ValueError(
+            "fill=True keeps turns that match nothing, so it cannot be combined with min_relevance"
+        )
+
+
+def _role_shares(shares: Optional[Mapping[str, float]]) -> Dict[str, float]:
+    """``shares`` checked (``_turns.check_shares``), with the role names other frameworks use mapped onto the
+    stored ones, as ``add`` maps them ("human" is "user", "function" is "tool")."""
+    if shares is None or not isinstance(shares, Mapping):
+        return _turns.check_shares(shares)
+    named: Dict[str, float] = {}
+    for role, share in shares.items():
+        stored = _ROLE_ALIASES.get(role.lower()) if isinstance(role, str) else None
+        if stored is None:
+            raise ValueError(f"shares: unknown role {role!r} (use {', '.join(_turns.ROLES)})")
+        if stored in named:
+            raise ValueError(f"shares: the role {stored!r} is given twice")
+        named[stored] = share
+    return _turns.check_shares(named)
+
+
 class Memory:
     """Long-term memory for an agent that keeps every turn verbatim and selects at read time.
 
@@ -592,6 +624,25 @@ class Memory:
             from text to a number of tokens. ``None`` (the default) counts with tiktoken's ``cl100k_base``, which
             is not Claude's tokenizer: for a Claude model, name the model here, or a budget can come out well
             over in the real prompt.
+        fill: What a search does with the room its matches leave when the history does not fit. ``False`` (the
+            default) keeps only turns and passages that bear on the question: ones that share a word with it (or, for
+            a question with no Latin-script word, a pair of letters), on their own or through their session, the
+            user's later statements on the subject of the best match, and with a scorer the candidates it read. The
+            rest of the budget stays unused, and a question that matches nothing gets an empty context. ``True``
+            fills the budget as 0.12 and earlier did: what is left goes to the remaining turns, oldest first among
+            those that match nothing, and a question with nothing to match on gets the most recent turns. Summaries
+            (``coverage``) and the sections above the turns are not affected.
+        min_relevance: A relevance floor from 0 to 1, or ``None`` (the default) for none. A turn or passage is kept
+            only when its relevance is at least this share of the best match's in its pool (user turns and replies
+            are ranked apart). With it set, 0 included, a history that would fit the budget is selected from too, so
+            a question that matches nothing gets an empty context however short the history is. Cannot be combined
+            with ``fill=True``. With a scorer the floor is relative too: a scorer's best candidate always passes.
+        shares: How the budget is shared between roles when the history does not fit, as ``{role: share}`` with
+            shares from 0 to 1 that add up to at most 1. ``"user"`` is the share reserved for user turns (0.55 when
+            it is not given). Naming another role (``"assistant"``, ``"system"``, ``"tool"``) ranks its turns in a
+            pool of their own and reserves that share for them, so an agent's task log stored as ``tool`` turns is
+            not crowded out by long replies: ``{"user": 0.4, "tool": 0.3}``. Roles that are not named share what is
+            left, and room a role does not use goes to the others. ``None`` (the default) is ``{"user": 0.55}``.
 
     Example:
         >>> from llmslim.memory import Memory
@@ -617,6 +668,9 @@ class Memory:
         conflicts: bool = True,
         screen: ScreenOption = True,
         token_counter: Union[TokenCounter, str, None] = None,
+        fill: bool = False,
+        min_relevance: Optional[float] = None,
+        shares: Optional[Mapping[str, float]] = None,
     ) -> None:
         if budget <= 0:
             raise ValueError("budget must be a positive number of tokens")
@@ -624,6 +678,7 @@ class Memory:
         if coverage not in _COVERAGE_MODES:
             raise ValueError(f"coverage must be one of {_COVERAGE_MODES}")
         _screen.check(screen)
+        _check_floor(fill, min_relevance)
         if store is None:
             self.store: MemoryStore = InMemoryStore()
         elif is_postgres_url(store):
@@ -646,6 +701,9 @@ class Memory:
         self.conflicts = conflicts
         self.screen = screen
         self.token_counter = token_counter
+        self.fill = fill
+        self.min_relevance = min_relevance
+        self.shares: Optional[Dict[str, float]] = None if shares is None else _role_shares(shares)
 
     # ------------------------------------------------------------------ writes
 
@@ -801,12 +859,16 @@ class Memory:
         conflicts: Optional[bool] = None,
         explain: bool = False,
         token_counter: Union[TokenCounter, str, None] = None,
+        fill: Optional[bool] = None,
+        min_relevance: Optional[float] = None,
+        shares: Optional[Mapping[str, float]] = None,
     ) -> MemoryContext:
         """The part of a scope's history that answers ``query``, within ``budget`` tokens.
 
-        If the whole history fits, all of it is returned. Otherwise the stored turns are ranked against the question
-        and the budget is filled with the user's turns (a reserved share, whole where they fit) and the most relevant
-        parts of the replies, each kept turn rendered as one ``[date] role: text`` block, in date order (by default a
+        If the whole history fits, all of it is returned (unless ``min_relevance`` is set). Otherwise the stored
+        turns are ranked against the question and the user's turns that bear on it (a reserved share of the budget,
+        whole where they fit) and the most relevant parts of the replies are kept, each kept turn rendered as one
+        ``[date] role: text`` block, in date order (by default a
         later turn of a session whose time was already shown there is ``role: text``; see ``date_format`` on
         :class:`Memory`). The kind of question decides the rest (see ``llmslim.memory._routing``): a plain lookup gets the whole budget, except
         that a question about whether something happened also gets the user's statements on it that may conflict; a
@@ -814,6 +876,10 @@ class Memory:
         sections at the top; an overview question is answered from the opening of many turns (see
         ``standing_requests``, ``coverage``, ``preferences`` and ``conflicts`` on :class:`Memory`, which these
         arguments override for one call).
+
+        Turns that share nothing with the question are left out, so the context can be shorter than the budget, and
+        empty when nothing matches. ``fill``, ``min_relevance`` and ``shares`` (see :class:`Memory`) override the
+        memory's own for one call; ``fill=True`` fills the budget as 0.12 and earlier did.
 
         With ``explain=True`` the context also carries a :class:`~llmslim.memory.SearchExplanation` as
         ``explanation``: for every stored turn of the scope and every statement a section weighed, its pool, rank and
@@ -835,6 +901,10 @@ class Memory:
         flagged = self.conflicts if conflicts is None else conflicts
         if coverage not in _COVERAGE_MODES:
             raise ValueError(f"coverage must be one of {_COVERAGE_MODES}")
+        fill = self.fill if fill is None else fill
+        floor = self.min_relevance if min_relevance is None else min_relevance
+        _check_floor(fill, floor)
+        pool_shares = self.shares if shares is None else _role_shares(shares)
         started = time.perf_counter()
         items = self.store.list(Scope(user_id, agent_id, run_id), **self._window(since, until))
         sessions = self._sessions(items)
@@ -848,7 +918,12 @@ class Memory:
         disputed: Tuple[RecalledTurn, ...] = ()
         # What each step decided, for the explanation; None (and no extra work) unless it was asked for.
         notes = _explain.SearchTrace(items) if explain else None
-        if history_tokens <= budget:
+        # A history that fits is returned whole, whatever the question. With a relevance floor it is selected from
+        # like a longer one, unless the question asks for an overview (which is answered from every turn).
+        whole = history_tokens <= budget
+        if whole and floor is not None:
+            whole = coverage == "always" or (coverage == "auto" and route(query) == OVERVIEW)
+        if whole:
             turns: List[RecalledTurn] = []
             for session, part in zip(sessions, documents):
                 turns.extend(self._recalled(session, part, query))
@@ -903,7 +978,15 @@ class Memory:
                 chosen = self._digest(units, query, room, scorer, selection)
             else:
                 chosen = _turns.select_turns(
-                    units, query, room, scorer, expansion=expansion, trace=selection
+                    units,
+                    query,
+                    room,
+                    scorer,
+                    expansion=expansion,
+                    trace=selection,
+                    top_up=fill,
+                    floor=floor,
+                    shares=pool_shares,
                 )
             kept, recalled, tokens = _turns.fit(chosen, budget, prefix)
             turns = [

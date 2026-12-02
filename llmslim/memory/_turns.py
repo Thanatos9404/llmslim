@@ -17,6 +17,9 @@ themselves, not on rendered session text:
 * **Later statements on the same subject come along** (``LINK_LATER``; see ``_later``): the user's later turns on
   the subject of the strongest candidate of each pool rank just below it, so a correction that shares no word with
   the question is kept with the earlier statement it corrects.
+* **Only what bears on the question is kept** (``fill`` off, ``Memory``'s default): a piece that shares nothing with
+  the question is never added, so room can stay unused and a question nothing matches gets nothing. With ``fill``
+  on, what is left of the budget goes to the remaining pieces, as it did up to 0.12.
 * **One labelled block per turn, under its date.** A kept turn is rendered as ``[date] role: text``: prose on that
   line (markdown headings folded into the sentence they head, so no heading stands alone), code blocks and tables on
   the lines below, fenced. The first kept turn of a session shows its full stamp, and so does a later one whose time
@@ -33,7 +36,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ..focus import BM25, Unit, _query_terms, _rerank, rank, terms
 from ..tokenization import split_sentences
@@ -44,6 +47,12 @@ from ._types import MemoryItem
 # ------------------------------------------------------------------ settings (module constants, tuned on dev data)
 
 USER_SHARE = 0.55  # share of the relevance budget reserved for user turns
+ROLES = (
+    "user",
+    "assistant",
+    "system",
+    "tool",
+)  # the roles a stored turn can have; ``shares`` is keyed by them
 USER_TURN_SHARE = (
     0.1  # a user turn longer than this share of the budget keeps only its most relevant sentences
 )
@@ -390,6 +399,9 @@ class Piece:
     score: float = 0.0
     trimmed: bool = False  # set when the piece holds only part of its turn (a digest opening)
     focus: str = ""  # words a long user turn is also excerpted on (the subject it was linked by)
+    # Whether the piece bears on the question at all (``rank_units``'s ``matched``, or a later statement linked to
+    # one that does). A search with ``fill`` off keeps no piece that does not.
+    matched: bool = True
 
 
 @dataclass
@@ -473,10 +485,11 @@ def score_pool(
     candidates: int,
     by_turn: bool,
     recency: bool = True,
+    matched: Optional[List[bool]] = None,
 ) -> List[float]:
     """Relevance of each piece to ``query``: LLMSlim's lexical ranking (BM25 with feedback and bonuses; a piece
     inherits part of its group's relevance), then the reranker over the ``candidates`` strongest lexical candidates
-    when one is set. ``recency`` as in ``rank_units``.
+    when one is set. ``recency`` and ``matched`` as in ``rank_units``.
 
     The group is the piece's session (the pool's pieces from that session), or with ``by_turn`` its turn: a window
     then inherits part of its whole reply's relevance. A reply of one window would only inherit its own, so it is
@@ -488,7 +501,7 @@ def score_pool(
     units = [
         Unit(k, _group(p, turns, by_turn), p.text, p.tokens, "", "\n") for k, p in enumerate(pieces)
     ]
-    return rank_units(units, query, scorer, candidates, recency)
+    return rank_units(units, query, scorer, candidates, recency, matched)
 
 
 def _group(piece: Piece, turns: Sequence[Turn], by_turn: bool) -> int:
@@ -547,27 +560,47 @@ def rank_units(
     scorer: Optional[Scorer],
     candidates: int,
     recency: bool = True,
+    matched: Optional[List[bool]] = None,
 ) -> List[float]:
     """Relevance of each unit to ``query``, the units in date order.
 
     A question with a Latin-script word or a number to match is ranked by ``focus.rank``, exactly as before. One with
     none is matched on its other letters (``gram_scores``). When nothing matches either, the most recent units score
     highest (with ``recency``; without it they all score 0). With a reranker or a custom scorer set, it reads the
-    strongest of these (``candidates`` of them: the matching units, then the most recent), as for any question."""
+    strongest of these (``candidates`` of them: the matching units, then the most recent), as for any question.
+
+    ``matched``, when given, is filled with whether each unit bears on the question at all: its lexical score is above
+    0 (it shares a term with the question, or for a question matched on its letters a letter pair: directly, through
+    its group, or through the words the feedback round adds), or the scorer read it. Being recent does not count. A
+    search with ``fill`` off keeps no unit that does not (see ``fill``)."""
     if not units:
         return []
-    if _query_terms(query):
-        return rank(units, query, scorer, candidates=candidates)
     size = len(units)
-    scores = gram_scores([u.text for u in units], query)
-    if not any(score > 0 for score in scores):
-        if not recency:
-            return scores
-        scores = [(k + 1) / size for k in range(size)]
+    if _query_terms(query):
+        lexical = rank(units, query, None)
+        found = [score > 0 for score in lexical]
+    else:
+        lexical = gram_scores([u.text for u in units], query)
+        found = [score > 0 for score in lexical]
+        if not any(found):
+            if not recency:
+                if matched is not None:
+                    matched[:] = found
+                return lexical
+            lexical = [(k + 1) / size for k in range(size)]
+        elif scorer is not None:
+            top = max(lexical)
+            lexical = [s if s > 0 else top * 1e-6 * (k + 1) / size for k, s in enumerate(lexical)]
     if scorer is None:
-        return scores
-    top = max(scores)
-    lexical = [s if s > 0 else top * 1e-6 * (k + 1) / size for k, s in enumerate(scores)]
+        if matched is not None:
+            matched[:] = found
+        return lexical
+    if matched is not None:
+        # The units the scorer reads (``focus._rerank``): the strongest lexical candidates.
+        read = sorted(range(size), key=lambda k: (-lexical[k], k))[:candidates]
+        for k in read:
+            found[k] = True
+        matched[:] = found
     return _rerank(units, query, lexical, scorer, candidates)
 
 
@@ -682,14 +715,17 @@ class Trace:
 
     ``outcome`` maps a piece (by ``id``) to the last thing that happened to it: ``"kept"``, a reason it was kept in
     part (``"user_turn_cap"``, ``"last_resort"``, ``"cut_at_fit"``) or a reason it was left out (``"over_budget"``,
-    ``"over_share"``, ``"duplicate"``, ``"dropped_at_fit"``, ``"detail_kept"``). A piece with no outcome was never
-    tried: the budget, or its pool's share, was full first."""
+    ``"over_share"``, ``"duplicate"``, ``"dropped_at_fit"``, ``"detail_kept"``, and with ``fill`` off ``"no_match"``
+    and ``"below_min_relevance"``). A piece with no outcome was never tried: the budget, or its pool's share, was
+    full first."""
 
     pools: List[Tuple[str, str, List[Piece], bool]] = field(default_factory=list)
     outcome: Dict[int, str] = field(default_factory=dict)
     slots: Dict[Tuple[int, int], Piece] = field(default_factory=dict)  # (turn, part) -> kept piece
     user_room: Optional[int] = None
     user_cap: Optional[int] = None
+    # The roles ``shares`` gave a pool of their own; each such pool is named after its role.
+    roles: Tuple[str, ...] = ()
 
     def pool(self, name: str, kind: str, pieces: Sequence[Piece], scored: bool = True) -> None:
         """Record a pool of candidates: its name, the kind of its pieces, and whether they were ranked."""
@@ -935,6 +971,28 @@ def pools(turns: Sequence[Turn], budget: int) -> Tuple[List[Piece], List[Piece]]
     return user, other
 
 
+def check_shares(shares: Optional[Mapping[str, float]]) -> Dict[str, float]:
+    """``shares`` as {role: share of the budget}, checked: the roles are stored roles (``ROLES``), each share is a
+    number from 0 to 1, and with the user turns' share (``USER_SHARE`` when it is not given) they add up to at most
+    1. ``None`` is no shares at all."""
+    if shares is None:
+        return {}
+    if not isinstance(shares, Mapping):
+        raise TypeError("shares must be a mapping of a role to a share of the budget")
+    checked: Dict[str, float] = {}
+    for role, share in shares.items():
+        if role not in ROLES:
+            raise ValueError(f"shares: unknown role {role!r} (use {', '.join(ROLES)})")
+        if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 <= share <= 1:
+            raise ValueError(f"shares: the share of {role!r} must be a number from 0 to 1")
+        checked[role] = float(share)
+    total = sum(checked.values()) + (0.0 if "user" in checked else USER_SHARE)
+    if total > 1 + 1e-9:
+        kept = "" if "user" in checked else f" (user turns keep {USER_SHARE:g} unless you set it)"
+        raise ValueError(f"shares add up to {total:g}, more than 1{kept}")
+    return checked
+
+
 def select_turns(
     turns: Sequence[Turn],
     query: str,
@@ -944,34 +1002,64 @@ def select_turns(
     user_share: Optional[float] = None,
     expansion: str = "",
     trace: Optional[Trace] = None,
+    top_up: bool = True,
+    floor: Optional[float] = None,
+    shares: Optional[Mapping[str, float]] = None,
 ) -> Selection:
     """Fill ``budget`` from the user pool (up to its share) and the reply pool, then top up from both. ``trace``
-    records what was decided about each piece (for ``Memory.search(..., explain=True)``)."""
-    share = USER_SHARE if user_share is None else user_share
+    records what was decided about each piece (for ``Memory.search(..., explain=True)``).
+
+    ``shares`` ({role: share}, as ``check_shares`` returns it) sets the user pool's share, and gives the turns of
+    any other role it names a pool of their own, ranked on its own, with that share of the budget; the turns of the
+    roles it does not name stay together in the reply pool. ``top_up`` and ``floor`` as in ``fill``."""
+    shares = shares or {}
+    share = shares.get("user", USER_SHARE if user_share is None else user_share)
     user, other = pools(turns, budget)
+    own = [role for role in ROLES[1:] if role in shares]
+    named = [(role, [p for p in other if turns[p.turn].item.role == role]) for role in own]
+    if own:
+        other = [p for p in other if turns[p.turn].item.role not in own]
+    replies = [p for _, pieces in named for p in pieces] + other
     # A request's words widen a question that has Latin-script words of its own. A question with none is matched on
     # its letters, which added Latin-script words would switch off, so it is ranked as asked.
     ranked_query = f"{query} {expansion}".strip() if expansion and _query_terms(query) else query
-    # Without a reranker, a question matched on its letters falls back to recency only when no piece of either pool
+    # Without a reranker, a question matched on its letters falls back to recency only when no piece of any pool
     # shares a letter pair with it: a pool with no match then scores 0, and waits for the top-up like any piece
     # with no shared term, instead of crowding out the matches in the other pool.
     recency = (
         scorer is not None
         or bool(_query_terms(ranked_query))
-        or not _grams_match(user, other, ranked_query)
+        or not _grams_match(user, replies, ranked_query)
     )
-    for pool, n, by_turn in ((user, RERANK_USER, False), (other, RERANK_REPLY, REPLY_GROUP)):
-        for piece, value in zip(
-            pool, score_pool(pool, turns, ranked_query, scorer, n, by_turn, recency)
-        ):
-            piece.score = value
+    ranked = [(user, RERANK_USER, False)]
+    ranked += [(pieces, RERANK_REPLY, REPLY_GROUP) for _, pieces in named]
+    ranked.append((other, RERANK_REPLY, REPLY_GROUP))
+    for pool, n, by_turn in ranked:
+        matched: List[bool] = []
+        scores = score_pool(pool, turns, ranked_query, scorer, n, by_turn, recency, matched)
+        for piece, value, found in zip(pool, scores, matched):
+            piece.score, piece.matched = value, found
     if LINK_LATER:
-        link_later(turns, user, other)
+        link_later(turns, user, replies)
     if trace is not None:
+        trace.roles = tuple(own)
         trace.pool("user", "turn", user)
+        for role, pieces in named:
+            trace.pool(role, "window", pieces)
         trace.pool("reply", "window", other)
     chosen = Selection(turns, budget, ranked_query, trace=trace)
-    fill(chosen, user, other, budget, share, scorer is None, cap_for_user_turn(budget))
+    fill(
+        chosen,
+        user,
+        other,
+        budget,
+        share,
+        scorer is None,
+        cap_for_user_turn(budget),
+        named=[(pieces, shares[role]) for role, pieces in named],
+        top_up=top_up,
+        floor=floor,
+    )
     return chosen
 
 
@@ -990,7 +1078,7 @@ def link_later(turns: Sequence[Turn], user: Sequence[Piece], other: Sequence[Pie
         tuple(t.item.content for t in turns), tuple(t.item.role for t in turns)
     )
     by_turn = {piece.turn: piece for piece in user}
-    raised: Dict[int, Tuple[float, Piece, Set[str]]] = {}
+    raised: Dict[int, Tuple[float, Piece, Set[str], bool]] = {}
     for k, pool in enumerate(pools):
         strongest = sorted(
             (p for p in pool if p.score > 0), key=lambda p: (-p.score, p.turn, p.part)
@@ -1002,10 +1090,17 @@ def link_later(turns: Sequence[Turn], user: Sequence[Piece], other: Sequence[Pie
             for turn in linked:
                 piece = by_turn.get(turn)
                 if piece is not None and value > raised.get(turn, (piece.score,))[0]:
-                    raised[turn] = (value, piece, shared)
-    for value, piece, shared in raised.values():
+                    raised[turn] = (value, piece, shared, anchor.matched)
+    for value, piece, shared, anchored in raised.values():
         piece.score = value
         piece.focus = " ".join(sorted(shared))
+        # It bears on the question through the statement it follows, when that statement does (the strongest piece
+        # of a question with nothing to match on is only the most recent one).
+        piece.matched = piece.matched or anchored
+
+
+def _by_score(pieces: Sequence[Piece]) -> List[Piece]:
+    return sorted(pieces, key=lambda p: (-p.score, p.turn, p.part))
 
 
 def fill(
@@ -1016,12 +1111,37 @@ def fill(
     share: float,
     lexical: bool,
     cap: int = 0,
+    *,
+    named: Sequence[Tuple[Sequence[Piece], float]] = (),
+    top_up: bool = True,
+    floor: Optional[float] = None,
 ) -> None:
-    """Fill ``budget``: user pieces by score up to ``share`` of it (long ones trimmed to ``cap``), then the other
-    pieces, then what is left of either by relevance relative to its pool's best. Lexical scores of 0 (no shared
-    term) wait for that last top-up. When nothing fits whole, the best piece is cut to fit."""
-    user_order = sorted(user, key=lambda p: (-p.score, p.turn))
-    other_order = sorted(other, key=lambda p: (-p.score, p.turn, p.part))
+    """Fill ``budget``: user pieces by score up to ``share`` of it (long ones trimmed to ``cap``), then each pool of
+    ``named`` (pieces, share) up to its own share, then the other pieces, then what is left of any pool by relevance
+    relative to its pool's best. Lexical scores of 0 (no shared term) wait for that last top-up. When nothing fits
+    whole, the best piece is cut to fit.
+
+    With ``top_up`` off, only the pieces that bear on the question are ever kept (``Piece.matched``), so room can
+    stay unused, and nothing is kept when no piece does. ``floor`` then also leaves out a piece whose score is under
+    that share of the best score among its pool's matching pieces."""
+    every = [list(user), *(list(pieces) for pieces, _ in named), list(other)]
+    if not top_up:
+        for k, pool in enumerate(every):
+            best = max((p.score for p in pool if p.matched), default=0.0)
+            allowed = []
+            for piece in pool:
+                if not piece.matched:
+                    reason = "no_match"
+                elif floor is not None and piece.score < floor * best:
+                    reason = "below_min_relevance"
+                else:
+                    allowed.append(piece)
+                    continue
+                if chosen.trace is not None:
+                    chosen.trace.refuse(piece, reason)
+            every[k] = allowed
+    user_order = sorted(every[0], key=lambda p: (-p.score, p.turn))
+    reply_orders = [_by_score(pool) for pool in every[1:]]
     user_room = int(budget * share)
     if chosen.trace is not None:
         chosen.trace.user_room, chosen.trace.user_cap = user_room, cap or None
@@ -1033,25 +1153,29 @@ def fill(
             break
         if chosen.take(piece, user_room, cap):
             taken.add(id(piece))
-    for piece in other_order:
-        if lexical and piece.score <= 0:
-            break
-        if budget - chosen.used < 8:
-            break
-        if chosen.take(piece, budget):
-            taken.add(id(piece))
+    own_rooms: List[Optional[int]] = [int(budget * part) for _, part in named]
+    for order, own in zip(reply_orders, [*own_rooms, None]):
+        # A pool with a share of its own may take that much on top of what is kept so far; the last pool, the rest.
+        limit = budget if own is None else min(budget, chosen.used + own)
+        for piece in order:
+            if lexical and piece.score <= 0:
+                break
+            if limit - chosen.used < 8:
+                break
+            if chosen.take(piece, limit):
+                taken.add(id(piece))
     if budget - chosen.used >= 8:
-        top_user = max((p.score for p in user), default=0.0) or 1.0
-        top_other = max((p.score for p in other), default=0.0) or 1.0
-        rest = [(p.score / top_user, 0, p) for p in user if id(p) not in taken]
-        rest += [(p.score / top_other, 1, p) for p in other if id(p) not in taken]
+        rest: List[Tuple[float, int, Piece]] = []
+        for kind, pool in enumerate(every):
+            top = max((p.score for p in pool), default=0.0) or 1.0
+            rest += [(p.score / top, kind, p) for p in pool if id(p) not in taken]
         rest.sort(key=lambda r: (-r[0], r[2].turn, r[1], r[2].part))
         for _, kind, piece in rest:
             if budget - chosen.used < 8:
                 break
             chosen.take(piece, budget, cap if kind == 0 else 0)
     if not chosen.kept:
-        last_resort(chosen, user_order + other_order, budget)
+        last_resort(chosen, user_order + [p for order in reply_orders for p in order], budget)
 
 
 def last_resort(chosen: Selection, order: Sequence[Piece], budget: int) -> None:

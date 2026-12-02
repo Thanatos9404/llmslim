@@ -77,6 +77,8 @@ CI builds the image and runs it against MongoDB, through a restart and an outage
 | `--budget` | | `2000` tokens for search |
 | `--model` | | none: budgets are counted with tiktoken's `cl100k_base`. With a model name (`claude-sonnet-4-5`, `gpt-4o`), they are counted the way that model's family counts (see [Counting tokens for a model](#counting-tokens-for-a-model)) |
 | `--screen` (`default`, `personal`, `all` or `off`) | `LLMSLIM_SCREEN` | `default`: credentials and card numbers are masked before a message is stored ([Screening](#screening-what-is-stored)) |
+| `--fill` | | off: a search returns only messages that bear on the question. With it, every search that does not say otherwise fills its budget, as in 0.12 |
+| `--min-relevance` | | none. A number from 0 to 1: the relevance floor of every search that does not give its own (see [MEMORY.md](MEMORY.md#only-what-bears-on-the-question)). Not with `--fill` |
 | `--upstream-url` ([chat endpoint](#chat-with-memory-an-openai-compatible-endpoint-experimental)) | `LLMSLIM_UPSTREAM_URL` | none: the chat endpoint is off |
 | (no flag: the upstream's key never goes on a command line) | `LLMSLIM_UPSTREAM_API_KEY` | none |
 | `--memory-budget` | | `1000` tokens of recalled memory per chat request |
@@ -109,7 +111,7 @@ error's type. Any other failure is a 500 (`"type": "server_error"`), with the tr
 | `PATCH /v1/memories/{id}` | `content` and/or `metadata` | the updated message (new `content` is screened too; a 400 when the screen refuses it) |
 | `DELETE /v1/memories/{id}` | | `{"deleted": 1}` |
 | `DELETE /v1/memories` | `?user_id=` (or `agent_id`, `run_id`; one is required) | `{"deleted": n}` |
-| `POST /v1/memories/search` | `query`, the scope, optional `budget`, `relevance` (`"lexical"` or `"semantic"`), `since`, `until`, `explain` (`true` or `false`), `model` | `{"query", "text", "tokens", "budget", "history_tokens", "sessions_total", "sessions_kept", "elapsed_ms", "turns", "requests", "preferences", "conflicts"}`, `"explanation"` with `explain` and `"token_counter"` with `model` (see [the search response](#the-search-response)) |
+| `POST /v1/memories/search` | `query`, the scope, optional `budget`, `relevance` (`"lexical"` or `"semantic"`), `since`, `until`, `explain` (`true` or `false`), `fill` (`true` or `false`), `min_relevance` (0 to 1), `shares` (an object, such as `{"user": 0.4, "tool": 0.3}`), `model` | `{"query", "text", "tokens", "budget", "history_tokens", "sessions_total", "sessions_kept", "elapsed_ms", "turns", "requests", "preferences", "conflicts"}`, `"explanation"` with `explain` and `"token_counter"` with `model` (see [the search response](#the-search-response)) |
 | `POST /v1/context/fit` | `text`, `budget` (default 2000), optional `query`, `model` | `{"text", "tokens", "original_tokens"}`, and `"token_counter"` with `model`: `tokens` is at most 2% over the budget, for any text (see [fit's budget](#fits-budget)) |
 | `GET /v1/info` | | name, version and budgets |
 | `POST /v1/chat/completions` | an OpenAI chat-completions request | the upstream's answer, with memory (see [below](#chat-with-memory-an-openai-compatible-endpoint-experimental)); 404 unless started with an upstream |
@@ -168,10 +170,10 @@ endpoint stores its turns through the same screen. It is pattern matching, a saf
 | Field | What it holds |
 |---|---|
 | `query` | The query, as sent. |
-| `text` | The context for the prompt: the sections, then the kept turns of each session under their dates, oldest first. At most `budget` tokens. |
+| `text` | The context for the prompt: the sections, then the kept turns of each session under their dates, oldest first. At most `budget` tokens, and empty when nothing stored bears on the query (see [MEMORY.md](MEMORY.md#only-what-bears-on-the-question)); `"fill": true` fills the budget as 0.12 did. |
 | `tokens` | The tokens `text` takes. |
 | `budget` | The budget the search used: the request's `budget`, else the server's `--budget`. |
-| `history_tokens` | The tokens of the scope's whole history within `since` and `until`, as one text. When it is at most `budget`, `text` is that whole history. |
+| `history_tokens` | The tokens of the scope's whole history within `since` and `until`, as one text. When it is at most `budget`, `text` is that whole history, unless a `min_relevance` applies. |
 | `sessions_total` | The sessions in that history. A session is a `run_id`, or a calendar day of the turns stored without one. |
 | `sessions_kept` | The sessions with a turn in `text`. |
 | `elapsed_ms` | How long the search took on the server, in milliseconds. |

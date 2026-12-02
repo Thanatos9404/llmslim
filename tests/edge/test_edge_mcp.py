@@ -834,7 +834,7 @@ def test_remember_is_verbatim_and_recall_holds_its_budget(texts, budget):
         body = answer.split("\n\n", 1)[1]
         assert count_tokens(body) <= budget
     else:
-        assert answer.startswith("No stored message fits the")
+        assert answer.startswith("No stored message matches the question within the")
 
 
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])

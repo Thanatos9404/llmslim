@@ -179,7 +179,7 @@ server.
 | Tool | What it does | Changes data |
 |---|---|---|
 | `remember(text, role="user", session=None)` | Stores a message word for word and returns its id. Passwords, keys, one-time codes and card numbers are masked first, and the answer says which kinds. | Adds |
-| `recall(query, budget=2000, session=None, model=None)` | Returns the stored messages that answer the question, under their dates and whole where they fit, within the budget. | No |
+| `recall(query, budget=2000, session=None, model=None)` | Returns the stored messages that answer the question, under their dates and whole where they fit, within the budget. When the stored history is longer than the budget and nothing in it bears on the question, it says so and returns no messages. | No |
 | `list_memories(limit=20, session=None)` | Lists recent messages with their ids, newest first. | No |
 | `forget(memory_id)` | Deletes one message. It can't be undone. | Deletes |
 | `fit_context(text, budget=2000, query=None, model=None)` | Shrinks a long text to the budget, keeping what answers the query, in order. JSON with a list keeps every item as one compact line, and the items that match the query whole. | No |
@@ -218,6 +218,8 @@ the same budget returns less text; a name LLMSlim does not know counts the defau
 | `--budget N` | | `2000` | The default token budget for `recall`. |
 | `--model MODEL` | | none | Count budgets the way this model's family counts, such as `claude-sonnet-4-5` or `gpt-4o`. Without it, tokens are counted with tiktoken's `cl100k_base`, which counts fewer tokens than Claude does. |
 | `--screen NAME` | `LLMSLIM_SCREEN` | `default` | What `remember` masks before it stores: `default` (credentials and card numbers), `personal` (also national and tax ids, bank codes and account numbers, payment handles), `all` (also any run of nine or more digits) or `off`. |
+| `--fill` | | off | Fill the budget of every `recall` with the remaining messages, as in 0.12. By default only messages that bear on the question are returned ([MEMORY.md](MEMORY.md#only-what-bears-on-the-question)). |
+| `--min-relevance SHARE` | | none | A relevance floor from 0 to 1 for `recall`: a message is returned only when it scores at least that share of the best match, and a history that fits the budget is selected from too. Not with `--fill`. |
 | `--transport stdio\|http` | | `stdio` | How clients reach the server. The HTTP options are under [Share one memory across machines](#share-one-memory-across-machines). |
 
 An empty or blank id counts as not given, and the server doesn't start without a user or an agent id.

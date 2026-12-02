@@ -42,6 +42,7 @@ from .server import (
     is_loopback,
     open_memory,
     screen_from,
+    search_defaults,
 )
 
 DEFAULT_DB = Path.home() / ".llmslim" / "memory.db"
@@ -210,7 +211,11 @@ def build_server(
         except ValueError as error:  # an empty query or a budget below one token
             raise ToolError(str(error)) from error
         if not context.text and context.history_tokens:
-            return f"No stored message fits the {context.budget}-token budget ({context.history_tokens} stored tokens)."
+            # Nothing bears on the question, or the budget is too small for the part that does.
+            return (
+                f"No stored message matches the question within the {context.budget}-token budget "
+                f"({context.history_tokens} stored tokens)."
+            )
         if not context.text:
             return "No stored memories yet."
         note = f"{context.tokens} of {context.history_tokens} stored tokens"
@@ -467,6 +472,20 @@ def build_parser() -> argparse.ArgumentParser:
     add_screen_argument(parser)
     parser.add_argument("--model", default=None, metavar="MODEL", help=_MODEL_HELP)
     parser.add_argument(
+        "--fill",
+        action="store_true",
+        help="Fill the budget of every recall: what the matches leave goes to the remaining messages, as in 0.12 "
+        "and earlier. By default only messages that bear on the question are returned.",
+    )
+    parser.add_argument(
+        "--min-relevance",
+        type=float,
+        default=None,
+        metavar="SHARE",
+        help="Relevance floor from 0 to 1: return a message only when it scores at least this share of the best "
+        "match, and select from a history that would fit the budget too (default: no floor).",
+    )
+    parser.add_argument(
         "--transport",
         choices=_TRANSPORTS,
         default="stdio",
@@ -521,6 +540,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.budget <= 0:
         raise SystemExit("--budget must be a positive number of tokens")
+    args.search_defaults = search_defaults(args, "llmslim mcp")
     # Before the database is opened: a blank id would start a server whose every tool fails.
     args.user_id, args.agent_id = _scope_id(args.user_id), _scope_id(args.agent_id)
     if args.user_id is None and args.agent_id is None:
@@ -545,7 +565,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if http_only:
         parser.error(f"{', '.join(http_only)} only apply with --transport http")
     memory = open_memory(
-        args.db, budget=args.budget, program="llmslim mcp", model=args.model, screen=args.screen
+        args.db,
+        budget=args.budget,
+        program="llmslim mcp",
+        model=args.model,
+        screen=args.screen,
+        **args.search_defaults,
     )
     server = build_server(memory, user_id=args.user_id, agent_id=args.agent_id)
     server.run("stdio")
@@ -592,7 +617,12 @@ def _serve_http(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
     except ImportError as error:  # pragma: no cover - uvicorn comes with the MCP SDK
         raise _missing_mcp() from error
     memory = open_memory(
-        args.db, budget=args.budget, program="llmslim mcp", model=args.model, screen=args.screen
+        args.db,
+        budget=args.budget,
+        program="llmslim mcp",
+        model=args.model,
+        screen=args.screen,
+        **args.search_defaults,
     )
     server = build_server(memory, user_id=args.user_id, agent_id=args.agent_id)
     app = http_app(

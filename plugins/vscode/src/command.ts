@@ -4,7 +4,7 @@
 import * as path from "node:path";
 
 /** The llmslim release the server runs. Bump it with each llmslim release (see RELEASE_CHECKLIST.md). */
-export const LLMSLIM_VERSION = "0.12.0";
+export const LLMSLIM_VERSION = "1.0.0rc1";
 
 /** The package uvx installs: pinned, so every start runs the same release. */
 export const PACKAGE_SPEC = `llmslim[mcp]==${LLMSLIM_VERSION}`;

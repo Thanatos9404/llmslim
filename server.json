@@ -8,18 +8,18 @@
     "source": "github"
   },
   "websiteUrl": "https://llmslim.app",
-  "version": "0.12.0",
+  "version": "1.0.0rc1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "llmslim",
-      "version": "0.12.0",
+      "version": "1.0.0rc1",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {
           "type": "named",
           "name": "--from",
-          "value": "llmslim[mcp]==0.12.0"
+          "value": "llmslim[mcp]==1.0.0rc1"
         }
       ],
       "packageArguments": [

@@ -170,7 +170,7 @@ reads `107 -> 72 tokens (32.7% fewer)`.
 | | **LLMSlim Core** | **LLMSlim Orbit** | **LLMSlim Vault** |
 |---|---|---|---|
 | What it is | The open-source library, MCP server and HTTP server | The hosted edition, run by us | The self-hosted edition, run in your own VPC (formerly LLMSlim Platform) |
-| Version | 1.0.0 | Opens with LLMSlim 1.0 | 0.9.1 beta |
+| Version | 1.0.0 | Opens from 15 December 2026 | 0.9.1 beta |
 | License | MIT, this repository | Proprietary, paid plans | Proprietary, private beta |
 | Get it | `pip install llmslim` | Join the founding list at [llmslim.app/pricing](https://www.llmslim.app/pricing) | By invitation; not published to PyPI |
 | What it does | Compresses, plans, and traces model-visible context inside your Python process | A hosted memory API, remote MCP with OAuth for Claude.ai, ChatGPT, Cursor and Claude Code, team memory, a context console with traces and replay, and a truth timeline | Builds on Core: a verifiable timeline of agent state, explainable and replayable context decisions, and outcome-driven context policies that start in shadow mode |
@@ -614,9 +614,8 @@ result instead and reports why in `rewrite_metadata.failure_reasons`.
 
 By default LLMSlim counts tokens with tiktoken's `cl100k_base` (or estimates about 4 characters per token when
 tiktoken is not installed). That is an OpenAI encoding, not every model's tokenizer. Claude counts more tokens for
-the same text: in one measurement on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens `cl100k_base`
-counted, so a budget counted the default way came out well over it. Name the model, and tokens are counted the way
-its family counts:
+the same text, so the default count runs low for Claude models and a budget counted the default way came out well
+over it. Name the model, and tokens are counted the way its family counts:
 
 ```python
 from llmslim import compress, count_tokens, plan_context, use_token_counter
@@ -649,11 +648,11 @@ for the thread or task it runs in.
 made to count high rather than low:
 - ASCII letters and white space count 1/2.1 of a token for each byte; every other ASCII character (a digit, a
   punctuation mark) counts one token; a character outside ASCII counts 1, 2 or 4 tokens by its length in UTF-8.
-- It is never below UTF-8 bytes / 2.1. That ratio did not count low in 731 checks against Anthropic's token counting
-  endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count in full
-  because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON,
-  code and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and
-  never counted low in those checks.
+- It is never below UTF-8 bytes / 2.1. That floor did not count low when it was checked against Anthropic's token
+  counting endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count
+  in full because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense
+  JSON, code and emoji. The estimate as it is was checked against real Claude token counts, tool output included,
+  and never counted low in those checks.
 - It is an estimate, not a bound. It was not measured on source code, on text outside the Latin alphabet or on other
   Claude models, and a long random string (base64, a key) can still count low.
 - It runs high on ordinary English text, on purpose, so that a budget is not exceeded. So a budget of 2,000 holds

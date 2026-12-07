@@ -3,8 +3,8 @@
 By default :func:`count_tokens` counts with ``tiktoken``'s ``cl100k_base`` encoding when ``tiktoken`` is installed
 and its encoding files can be loaded (which needs a local cache or network access), and otherwise estimates about 4
 characters per token. That default is an OpenAI encoding, not every model's tokenizer. Claude counts more tokens
-for the same text (1.4 to 1.9 times as many in one measurement on ``claude-haiku-5-5``), so a budget counted the
-default way can come out well over the budget in a Claude prompt.
+for the same text, so the default count runs low for Claude models and a budget counted the default way can come
+out well over the budget in a Claude prompt.
 
 Pass ``model=`` to count the way a model family does (:func:`token_counter_for` has the exact rules):
 
@@ -14,9 +14,9 @@ Pass ``model=`` to count the way a model family does (:func:`token_counter_for` 
 - **Claude** (any name with ``claude`` or ``anthropic`` in it): an estimate made to count high rather than low,
   since Anthropic publishes no tokenizer to run locally. ASCII letters and white space count 1/2.1 of a token for
   each byte; every other ASCII character (a digit, a punctuation mark) counts one token; a character outside ASCII
-  counts 1, 2 or 4 tokens by its length in UTF-8. The total is never below UTF-8 bytes / 2.1, the ratio that did
-  not count low in 731 checks against Anthropic's token counting endpoint for ``claude-haiku-5-5`` (chat history
-  and task logs in English), and never above the number of bytes. Digits and punctuation count in full because
+  counts 1, 2 or 4 tokens by its length in UTF-8. The total is never below UTF-8 bytes / 2.1, a floor that did
+  not count low when it was checked against Anthropic's token counting endpoint for ``claude-haiku-5-5`` (chat
+  history and task logs in English), and never above the number of bytes. Digits and punctuation count in full because
   they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON, code
   and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and never
   counted low in those checks. It is an estimate, not a bound: it was not measured on source code, on text outside the Latin
@@ -503,8 +503,8 @@ def count_tokens(text: str, model: Optional[str] = None) -> int:
             models, an estimate made to count high rather than low for Claude, and the default count for Gemini and
             any other model. ``None`` (the default) counts with the counter set by :func:`use_token_counter` or a
             ``token_counter`` argument, if any, and otherwise with ``cl100k_base``. ``cl100k_base`` is an OpenAI
-            encoding and not Claude's tokenizer: Claude counted 1.4 to 1.9 times as many tokens on the same text
-            when it was measured.
+            encoding and not Claude's tokenizer: Claude counts more tokens for the same text, so this count
+            runs low for Claude models.
 
     Returns:
         Token count (>= 0, or >= 1 for non-empty text with the built-in counters).

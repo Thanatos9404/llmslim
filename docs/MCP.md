@@ -196,7 +196,7 @@ inside it is not cut off with the end of the line. Anything that is not JSON wit
 before ([UPGRADING.md](UPGRADING.md#fit-reads-json)).
 
 **Budgets for a Claude client.** Budgets are counted with tiktoken's `cl100k_base` by default, and Claude counts more
-tokens for the same text (1.4 to 1.9 times as many in one measurement). Start the server with a model name, and
+tokens for the same text, so that count runs low for a Claude model. Start the server with a model name, and
 `recall` and `fit_context` count the way that model's family does:
 
 ```bash

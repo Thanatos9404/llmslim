@@ -537,14 +537,14 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
   first run stopped before anything was published. The build now gives the file a serial number made from the
   package name and version, validates it again, and checks for it on pull requests too.
 - **Token budgets ran over for Claude models.** Every budget was counted with tiktoken's `cl100k_base`, and the
-  docstring of `count_tokens` called that a close match for Claude. It is an OpenAI encoding: in one measurement
-  on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens it counted, so text fitted to a budget came out
-  well over it in the real prompt.
+  docstring of `count_tokens` called that a close match for Claude. It is an OpenAI encoding: Claude counts more tokens
+  for the same text, so the default count runs low for Claude models and text fitted to a budget came out well
+  over it in the real prompt.
   - Naming the model (see Added) counts Claude's tokens with an estimate made to run high: ASCII letters and
     white space at 1/2.1 of a token for each byte, one token for every other ASCII character, and 1, 2 or 4
-    tokens for a character outside ASCII, by its length in UTF-8. It is never below UTF-8 bytes / 2.1, the ratio
-    that did not count low in 731 checks against Anthropic's token counting endpoint (`claude-haiku-5-5`, chat
-    history and task logs in English), and it needs no tokenizer and no network. Digits and punctuation count
+    tokens for a character outside ASCII, by its length in UTF-8. It is never below UTF-8 bytes / 2.1, a floor
+    that did not count low when it was checked against Anthropic's token counting endpoint (`claude-haiku-5-5`,
+    chat history and task logs in English), and it needs no tokenizer and no network. Digits and punctuation count
     in full because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count
     on dense JSON, code and emoji. The estimate as it is was checked against real Claude token counts, tool
     output included, and never counted low in those checks.

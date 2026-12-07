@@ -368,9 +368,9 @@ Two edges are now defined. `shorten_json` raises `ValueError` for a budget that 
 ## Token counts for Claude
 
 0.12 counted every token with tiktoken's `cl100k_base` (or about 4 characters per token without tiktoken) and its
-docs called that a close match for Claude. It is not: in one measurement on `claude-haiku-5-5`, a prompt held 1.4
-to 1.9 times the tokens `cl100k_base` counted, so a budget of 2,000 could put well over 3,000 real tokens in a Claude
-prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-for-the-model-you-use)).
+docs called that a close match for Claude. It is not: Claude counts more tokens for the same text, so the default count runs
+low for Claude models and a budget could put well over its number of real tokens in a Claude prompt. 1.0 can count
+per model ([token budgets](../README.md#5-token-budgets-for-the-model-you-use)).
 
 **What stays the same.** Without a model name or a counter, every count and every budget is what it was.
 `compress`, `Memory.search`, `fit_text`, `llmslim serve` and `llmslim mcp` do not guess the model.
@@ -398,7 +398,7 @@ prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-fo
 `llmslim serve` and `llmslim mcp`, `"model"` in a search or fit request or a `recall` or `fit_context` call):
 
 - **A budget holds fewer characters.** The Claude count is an estimate that runs high on ordinary English text,
-  on purpose, so that a budget is not exceeded: about 1.9 times the `cl100k_base` count. A search with `budget=2000`
+  on purpose, so that a budget is not exceeded: about twice the `cl100k_base` count. A search with `budget=2000`
   returns about half the text it returned in 0.12, and that text is within 2,000 of Claude's tokens where the old
   one was not. Raise the budget if you had sized it by trial against the old count.
 - **Token numbers are in that counter's tokens:** `context.tokens`, `context.history_tokens`,

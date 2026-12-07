@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.0.0] - 2026-12-08
+
+The first release with a stable public API (`docs/API_STABILITY.md`). This section covers everything since 0.12.0;
+1.0.0rc1 was its release candidate.
 
 ### Upgrading from 0.12
 Most code runs unchanged. These can break code or change a default; `docs/UPGRADING.md` covers each one, with what to
-do, every name that left an `__all__` and where to import it from now, and how to try the release candidate.
+do, and every name that left an `__all__` with where to import it from now.
 - **Python 3.10 or newer** (see Breaking). Python 3.10 is past its end of life too, and three dependencies of the
   `mongodb`, `semantic`, `transformers-cache`, `llamaindex` and `gptme` extras have security fixes only for Python
   3.11 and newer (`SECURITY.md`).

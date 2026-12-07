@@ -7,23 +7,18 @@ This page lists every change from 0.12.0 to 1.0 that can break code or that chan
 left a module's `__all__`, with where to import it from now. [CHANGELOG.md](../CHANGELOG.md) has the full list of
 changes, including everything that is new.
 
-## Try the release candidate
+## Install 1.0
 
-`pip install llmslim` installs 0.12.0 until 1.0.0 is released. The release candidate, 1.0.0rc1, comes first; from then
-until 1.0.0, only fixes go in. pip installs a release candidate only when you ask for one:
+`pip install --upgrade llmslim` installs 1.0.0 (Python 3.10 or newer; on Python 3.9, pip keeps installing 0.12.0).
+Extras work as before, for example `pip install --upgrade "llmslim[mcp,server]"`. To stay on 0.12 until you have
+worked through this page, pin it:
 
 ```bash
-pip install "llmslim==1.0.0rc1"               # exactly the release candidate
-pip install "llmslim[mcp,server]==1.0.0rc1"   # with extras, as usual
-pip install --pre llmslim                     # the newest release, release candidates included
+pip install "llmslim<1"
 ```
 
-Prefer the pinned form: `--pre` lets pip pick pre-releases of every package it installs, not only llmslim's. An MCP
-client can run the release candidate with `uvx --from "llmslim[mcp]==1.0.0rc1" llmslim mcp`. The plugins, the
-extensions and the one-click install links in the README stay on 0.12.0 until 1.0.0.
-
-1.0.0rc1 is on PyPI. Please [open an issue](https://github.com/Thanatos9404/llmslim/issues) for anything that
-breaks.
+1.0.0rc1 was the release candidate of 1.0.0. Please [open an issue](https://github.com/Thanatos9404/llmslim/issues)
+for anything that breaks.
 
 ## Checklist
 
@@ -54,14 +49,14 @@ breaks.
 extras already needed 3.10. On Python 3.9, pip keeps installing 0.12.0, so nothing breaks by surprise. The extras lose
 their `python_version` markers.
 
-Python 3.10 itself reached its end of life in October 2026. 1.0 still supports it, but when 1.0.0rc1 was prepared
-(November 2026), `pip-audit` found advisories in three dependencies whose fixes need Python 3.11 or newer, so on 3.10
+Python 3.10 itself reached its end of life in October 2026. 1.0 still supports it, but when 1.0.0 was prepared
+(December 2026), `pip-audit` found advisories in three dependencies whose fixes need Python 3.11 or newer, so on 3.10
 pip installs a release without the fix:
 
 | Package | Newest release for Python 3.10 | Fixed in (Python 3.11+) | Pulled in by the extras |
 |---|---|---|---|
-| dnspython | 2.8.0 | 2.9.0 | `mongodb` |
-| filelock | 4.1.0 | 4.2.1 | `semantic`, `transformers-cache` |
+| dnspython | 2.8.0 | 2.9.2 | `mongodb` |
+| filelock | 4.1.0 | 4.3.0 | `semantic`, `transformers-cache` |
 | pillow | 12.3.0 | 13.0.0 | `llamaindex`, `gptme` |
 
 `all` includes `mongodb`, `semantic` and `llamaindex`, so it pulls in all three. The base install doesn't. If you use

@@ -1,24 +1,24 @@
 {
   "format": 1,
   "package": "llmslim",
-  "version": "0.12.0",
-  "unreleased": true,
+  "version": "1.0.0",
+  "unreleased": false,
   "generator": "scripts/api_reference.py",
   "pages": [
     {
       "slug": "api-llmslim",
       "title": "API reference: llmslim",
       "subtitle": "Every public name in the llmslim package, with its signature and docstring.",
-      "description": "Signatures, type annotations and docstrings of the 89 public names in llmslim, generated from the main branch (llmslim 0.12.0 and the changes since, not released yet).",
+      "description": "Signatures, type annotations and docstrings of the 89 public names in llmslim, generated from the source of llmslim 1.0.0.",
       "category": "API Reference",
       "searchIntent": "LLMSlim Python API reference for llmslim: signatures, parameters and return types.",
-      "lastUpdated": "October 2026",
+      "lastUpdated": "December 2026",
       "readingTime": "48 min read",
       "sections": [
         {
           "id": "about",
           "title": "About this reference",
-          "content": "Each entry is a name you import from llmslim: compression, context planning, the agent context runtime, cache planning, token counting and the rewrite engine. It shows the full signature with its type annotations, and the docstring. The page is generated from the main branch (llmslim 0.12.0 and the changes since, not released yet) by scripts/api_reference.py, so it changes only when the code does."
+          "content": "Each entry is a name you import from llmslim: compression, context planning, the agent context runtime, cache planning, token counting and the rewrite engine. It shows the full signature with its type annotations, and the docstring. The page is generated from the source of llmslim 1.0.0 by scripts/api_reference.py, so it changes only when the code does."
         },
         {
           "id": "compress",
@@ -927,16 +927,16 @@
       "slug": "api-llmslim-memory",
       "title": "API reference: llmslim.memory",
       "subtitle": "Memory, its stores and its result types, with their signatures and docstrings.",
-      "description": "Signatures, type annotations and docstrings of the 24 public names in llmslim.memory, generated from the main branch (llmslim 0.12.0 and the changes since, not released yet).",
+      "description": "Signatures, type annotations and docstrings of the 24 public names in llmslim.memory, generated from the source of llmslim 1.0.0.",
       "category": "API Reference",
       "searchIntent": "LLMSlim Python API reference for llmslim.memory: signatures, parameters and return types.",
-      "lastUpdated": "October 2026",
+      "lastUpdated": "December 2026",
       "readingTime": "30 min read",
       "sections": [
         {
           "id": "about",
           "title": "About this reference",
-          "content": "Each entry is a name you import from llmslim.memory: agent memory with no LLM in the loop: Memory, its stores and its result types. It shows the full signature with its type annotations, and the docstring. The page is generated from the main branch (llmslim 0.12.0 and the changes since, not released yet) by scripts/api_reference.py, so it changes only when the code does."
+          "content": "Each entry is a name you import from llmslim.memory: agent memory with no LLM in the loop: Memory, its stores and its result types. It shows the full signature with its type annotations, and the docstring. The page is generated from the source of llmslim 1.0.0 by scripts/api_reference.py, so it changes only when the code does."
         },
         {
           "id": "addedturns",

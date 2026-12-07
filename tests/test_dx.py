@@ -24,7 +24,7 @@ class TestPackageExports:
         assert hasattr(llmslim, "analyze")
         assert hasattr(llmslim, "list_modes")
         assert hasattr(llmslim, "get_mode")
-        assert llmslim.__version__ == "0.12.0"
+        assert llmslim.__version__ == "1.0.0"
 
 
 class TestCLIExtensions:

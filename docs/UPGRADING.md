@@ -22,9 +22,8 @@ Prefer the pinned form: `--pre` lets pip pick pre-releases of every package it i
 client can run the release candidate with `uvx --from "llmslim[mcp]==1.0.0rc1" llmslim mcp`. The plugins, the
 extensions and the one-click install links in the README stay on 0.12.0 until 1.0.0.
 
-These commands work once 1.0.0rc1 is on PyPI. Until then, the main branch is what will become it:
-`pip install "llmslim @ git+https://github.com/Thanatos9404/llmslim"` (it reports its version as 0.12.0). Please
-[open an issue](https://github.com/Thanatos9404/llmslim/issues) for anything that breaks.
+1.0.0rc1 is on PyPI. Please [open an issue](https://github.com/Thanatos9404/llmslim/issues) for anything that
+breaks.
 
 ## Checklist
 

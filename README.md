@@ -1225,8 +1225,8 @@ Release notes for every version, including 0.12.0, are in
 [GitHub Releases](https://github.com/Thanatos9404/llmslim/releases).
 
 Upgrading from 0.12 to 1.0: [docs/UPGRADING.md](docs/UPGRADING.md) lists every change that can break code, every name
-that moved and where to import it from now, and how to try the release candidate (`pip install "llmslim==1.0.0rc1"`
-once it is out).
+that moved and where to import it from now, and how to try the release candidate
+(`pip install "llmslim==1.0.0rc1"`).
 
 ---
 

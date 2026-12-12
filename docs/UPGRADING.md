@@ -7,23 +7,18 @@ This page lists every change from 0.12.0 to 1.0 that can break code or that chan
 left a module's `__all__`, with where to import it from now. [CHANGELOG.md](../CHANGELOG.md) has the full list of
 changes, including everything that is new.
 
-## Try the release candidate
+## Install 1.0
 
-`pip install llmslim` installs 0.12.0 until 1.0.0 is released. The release candidate, 1.0.0rc1, comes first; from then
-until 1.0.0, only fixes go in. pip installs a release candidate only when you ask for one:
+`pip install --upgrade llmslim` installs 1.0.0 (Python 3.10 or newer; on Python 3.9, pip keeps installing 0.12.0).
+Extras work as before, for example `pip install --upgrade "llmslim[mcp,server]"`. To stay on 0.12 until you have
+worked through this page, pin it:
 
 ```bash
-pip install "llmslim==1.0.0rc1"               # exactly the release candidate
-pip install "llmslim[mcp,server]==1.0.0rc1"   # with extras, as usual
-pip install --pre llmslim                     # the newest release, release candidates included
+pip install "llmslim<1"
 ```
 
-Prefer the pinned form: `--pre` lets pip pick pre-releases of every package it installs, not only llmslim's. An MCP
-client can run the release candidate with `uvx --from "llmslim[mcp]==1.0.0rc1" llmslim mcp`. The plugins, the
-extensions and the one-click install links in the README stay on 0.12.0 until 1.0.0.
-
-1.0.0rc1 is on PyPI. Please [open an issue](https://github.com/Thanatos9404/llmslim/issues) for anything that
-breaks.
+1.0.0rc1 was the release candidate of 1.0.0. Please [open an issue](https://github.com/Thanatos9404/llmslim/issues)
+for anything that breaks.
 
 ## Checklist
 
@@ -54,14 +49,14 @@ breaks.
 extras already needed 3.10. On Python 3.9, pip keeps installing 0.12.0, so nothing breaks by surprise. The extras lose
 their `python_version` markers.
 
-Python 3.10 itself reached its end of life in October 2026. 1.0 still supports it, but when 1.0.0rc1 was prepared
-(November 2026), `pip-audit` found advisories in three dependencies whose fixes need Python 3.11 or newer, so on 3.10
+Python 3.10 itself reached its end of life in October 2026. 1.0 still supports it, but when 1.0.0 was prepared
+(December 2026), `pip-audit` found advisories in three dependencies whose fixes need Python 3.11 or newer, so on 3.10
 pip installs a release without the fix:
 
 | Package | Newest release for Python 3.10 | Fixed in (Python 3.11+) | Pulled in by the extras |
 |---|---|---|---|
-| dnspython | 2.8.0 | 2.9.0 | `mongodb` |
-| filelock | 4.1.0 | 4.2.1 | `semantic`, `transformers-cache` |
+| dnspython | 2.8.0 | 2.9.2 | `mongodb` |
+| filelock | 4.1.0 | 4.3.0 | `semantic`, `transformers-cache` |
 | pillow | 12.3.0 | 13.0.0 | `llamaindex`, `gptme` |
 
 `all` includes `mongodb`, `semantic` and `llamaindex`, so it pulls in all three. The base install doesn't. If you use
@@ -373,9 +368,9 @@ Two edges are now defined. `shorten_json` raises `ValueError` for a budget that 
 ## Token counts for Claude
 
 0.12 counted every token with tiktoken's `cl100k_base` (or about 4 characters per token without tiktoken) and its
-docs called that a close match for Claude. It is not: in one measurement on `claude-haiku-5-5`, a prompt held 1.4
-to 1.9 times the tokens `cl100k_base` counted, so a budget of 2,000 could put well over 3,000 real tokens in a Claude
-prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-for-the-model-you-use)).
+docs called that a close match for Claude. It is not: Claude counts more tokens for the same text, so the default count runs
+low for Claude models and a budget could put well over its number of real tokens in a Claude prompt. 1.0 can count
+per model ([token budgets](../README.md#5-token-budgets-for-the-model-you-use)).
 
 **What stays the same.** Without a model name or a counter, every count and every budget is what it was.
 `compress`, `Memory.search`, `fit_text`, `llmslim serve` and `llmslim mcp` do not guess the model.
@@ -403,7 +398,7 @@ prompt. 1.0 can count per model ([token budgets](../README.md#5-token-budgets-fo
 `llmslim serve` and `llmslim mcp`, `"model"` in a search or fit request or a `recall` or `fit_context` call):
 
 - **A budget holds fewer characters.** The Claude count is an estimate that runs high on ordinary English text,
-  on purpose, so that a budget is not exceeded: about 1.9 times the `cl100k_base` count. A search with `budget=2000`
+  on purpose, so that a budget is not exceeded: about twice the `cl100k_base` count. A search with `budget=2000`
   returns about half the text it returned in 0.12, and that text is within 2,000 of Claude's tokens where the old
   one was not. Raise the budget if you had sized it by trial against the old count.
 - **Token numbers are in that counter's tokens:** `context.tokens`, `context.history_tokens`,

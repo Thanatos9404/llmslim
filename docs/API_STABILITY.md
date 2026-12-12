@@ -1,16 +1,15 @@
 # API stability
 
 From 1.0.0, LLMSlim follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for the public API on this
-page. Until then, 0.x minor releases may still make breaking changes, and the CHANGELOG lists each one. The surface
-below is the one 1.0 will freeze. The release candidate, 1.0.0rc1, will carry it; from then until 1.0.0, only fixes
-go in.
+page. The surface below is the one 1.0.0 froze. Before 1.0.0, 0.x minor releases could make breaking changes, and the
+CHANGELOG lists each one.
 
 - **What is public:** the modules listed below, and in each one only the names in its `__all__`.
 - **The record:** [`tests/fixtures/public_api.json`](../tests/fixtures/public_api.json) holds every public name with
   its signature, plus the command line, the `llmslim serve` routes, the `llmslim mcp` tools, the entry points and the
   environment variables. A test fails when any of them changes (see [Changing the API](#changing-the-api)).
-- **Upgrading from 0.12:** [UPGRADING.md](UPGRADING.md) lists every change that can break code, every name that left
-  an `__all__` and where to import it from now, and how to try the release candidate.
+- **Upgrading from 0.12:** [UPGRADING.md](UPGRADING.md) lists every change that can break code, and every name that
+  left an `__all__` with where to import it from now.
 
 ## What a version number promises
 

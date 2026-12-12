@@ -38,11 +38,11 @@ Each MCP setup below starts the same server, `llmslim mcp`, with [uv](https://do
 newer). Memory goes to a local SQLite file, `~/.llmslim/memory.db`.
 
 **One click:**
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D0.12.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTAuMTIuMCIsImxsbXNsaW0iLCJtY3AiXX0%3D)
-[![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-dark.svg)](https://lmstudio.ai/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTAuMTIuMCIsImxsbXNsaW0iLCJtY3AiXX0%3D)
-[![Install in Goose](https://goose-docs.ai/img/extension-install-dark.svg)](https://goose-docs.ai/extension?cmd=uvx&arg=--from&arg=llmslim%5Bmcp%5D%3D%3D0.12.0&arg=llmslim&arg=mcp&id=llmslim&name=LLMSlim&description=Long-term%20memory%20for%20agents%20with%20no%20LLM%20in%20the%20loop)
-[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D0.12.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D1.0.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTEuMC4wIiwibGxtc2xpbSIsIm1jcCJdfQ%3D%3D)
+[![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-dark.svg)](https://lmstudio.ai/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTEuMC4wIiwibGxtc2xpbSIsIm1jcCJdfQ%3D%3D)
+[![Install in Goose](https://goose-docs.ai/img/extension-install-dark.svg)](https://goose-docs.ai/extension?cmd=uvx&arg=--from&arg=llmslim%5Bmcp%5D%3D%3D1.0.0&arg=llmslim&arg=mcp&id=llmslim&name=LLMSlim&description=Long-term%20memory%20for%20agents%20with%20no%20LLM%20in%20the%20loop)
+[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D1.0.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
 
 | Tool | Run |
 | :--- | :--- |
@@ -159,18 +159,18 @@ reads `107 -> 72 tokens (32.7% fewer)`.
 ## LLMSlim Core, Orbit and Vault
 
 **The context layer for production AI agents.**
-*This repository is **LLMSlim Core** (v0.12.0, MIT): local-first context planning and compression that fits prompts, conversation history, RAG, memory, and tool schemas into real token budgets while preserving instructions and execution boundaries.*
+*This repository is **LLMSlim Core** (v1.0.0, MIT): local-first context planning and compression that fits prompts, conversation history, RAG, memory, and tool schemas into real token budgets while preserving instructions and execution boundaries.*
 
 [![Python Versions](https://img.shields.io/pypi/pyversions/llmslim.svg?style=flat-square&logo=python&logoColor=white&color=818cf8)](https://pypi.org/project/llmslim/)
-[![Tests Passing](https://img.shields.io/badge/Tests-1648%20passed%20%2F%200%20failed-34d399?style=flat-square&logo=pytest&logoColor=white)](https://github.com/Thanatos9404/llmslim/actions)
-[![Coverage](https://img.shields.io/badge/Branch%20Coverage-93.67%25-10b981?style=flat-square&logo=codecov&logoColor=white)](https://github.com/Thanatos9404/llmslim)
+[![Tests Passing](https://img.shields.io/badge/Tests-4203%20passed%20%2F%200%20failed-34d399?style=flat-square&logo=pytest&logoColor=white)](https://github.com/Thanatos9404/llmslim/actions)
+[![Coverage](https://img.shields.io/badge/Branch%20Coverage-93.92%25-10b981?style=flat-square&logo=codecov&logoColor=white)](https://github.com/Thanatos9404/llmslim)
 [![Live Studio](https://img.shields.io/badge/Live%20Studio-www.llmslim.app-f43f5e?style=flat-square&logo=vercel&logoColor=white)](https://www.llmslim.app)
 [![Sarvam Startup Program](https://img.shields.io/badge/Sarvam%20AI-Startup%20Program-fbbf24?style=flat-square&logo=sparkles&logoColor=black)](https://www.sarvam.ai/startup-program)
 
 | | **LLMSlim Core** | **LLMSlim Orbit** | **LLMSlim Vault** |
 |---|---|---|---|
 | What it is | The open-source library, MCP server and HTTP server | The hosted edition, run by us | The self-hosted edition, run in your own VPC (formerly LLMSlim Platform) |
-| Version | 0.12.0 | Opens with LLMSlim 1.0 | 0.9.1 beta |
+| Version | 1.0.0 | Opens from 15 December 2026 | 0.9.1 beta |
 | License | MIT, this repository | Proprietary, paid plans | Proprietary, private beta |
 | Get it | `pip install llmslim` | Join the founding list at [llmslim.app/pricing](https://www.llmslim.app/pricing) | By invitation; not published to PyPI |
 | What it does | Compresses, plans, and traces model-visible context inside your Python process | A hosted memory API, remote MCP with OAuth for Claude.ai, ChatGPT, Cursor and Claude Code, team memory, a context console with traces and replay, and a truth timeline | Builds on Core: a verifiable timeline of agent state, explainable and replayable context decisions, and outcome-driven context policies that start in shadow mode |
@@ -614,9 +614,8 @@ result instead and reports why in `rewrite_metadata.failure_reasons`.
 
 By default LLMSlim counts tokens with tiktoken's `cl100k_base` (or estimates about 4 characters per token when
 tiktoken is not installed). That is an OpenAI encoding, not every model's tokenizer. Claude counts more tokens for
-the same text: in one measurement on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens `cl100k_base`
-counted, so a budget counted the default way came out well over it. Name the model, and tokens are counted the way
-its family counts:
+the same text, so the default count runs low for Claude models and a budget counted the default way came out well
+over it. Name the model, and tokens are counted the way its family counts:
 
 ```python
 from llmslim import compress, count_tokens, plan_context, use_token_counter
@@ -649,11 +648,11 @@ for the thread or task it runs in.
 made to count high rather than low:
 - ASCII letters and white space count 1/2.1 of a token for each byte; every other ASCII character (a digit, a
   punctuation mark) counts one token; a character outside ASCII counts 1, 2 or 4 tokens by its length in UTF-8.
-- It is never below UTF-8 bytes / 2.1. That ratio did not count low in 731 checks against Anthropic's token counting
-  endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count in full
-  because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense JSON,
-  code and emoji. The estimate as it is was checked against real Claude token counts, tool output included, and
-  never counted low in those checks.
+- It is never below UTF-8 bytes / 2.1. That floor did not count low when it was checked against Anthropic's token
+  counting endpoint for `claude-haiku-5-5`, on chat history and task logs in English. Digits and punctuation count
+  in full because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count on dense
+  JSON, code and emoji. The estimate as it is was checked against real Claude token counts, tool output included,
+  and never counted low in those checks.
 - It is an estimate, not a bound. It was not measured on source code, on text outside the Latin alphabet or on other
   Claude models, and a long random string (base64, a key) can still count low.
 - It runs high on ordinary English text, on purpose, so that a budget is not exceeded. So a budget of 2,000 holds
@@ -827,14 +826,14 @@ claude mcp add llmslim -- llmslim mcp
   [docs/MCP.md](docs/MCP.md#share-one-memory-across-machines).
 - **More:** client configs and options are in [docs/MCP.md](docs/MCP.md).
 
-**One-click install** in other clients. Each link runs `uvx --from "llmslim[mcp]==0.12.0" llmslim mcp`, so it needs
+**One-click install** in other clients. Each link runs `uvx --from "llmslim[mcp]==1.0.0" llmslim mcp`, so it needs
 [uv](https://docs.astral.sh/uv/) and Python 3.10 or newer.
 
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D0.12.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTAuMTIuMCIsImxsbXNsaW0iLCJtY3AiXX0%3D)
-[![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-dark.svg)](https://lmstudio.ai/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTAuMTIuMCIsImxsbXNsaW0iLCJtY3AiXX0%3D)
-[![Install in Goose](https://goose-docs.ai/img/extension-install-dark.svg)](https://goose-docs.ai/extension?cmd=uvx&arg=--from&arg=llmslim%5Bmcp%5D%3D%3D0.12.0&arg=llmslim&arg=mcp&id=llmslim&name=LLMSlim&description=Long-term%20memory%20for%20agents%20with%20no%20LLM%20in%20the%20loop)
-[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D0.12.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D1.0.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTEuMC4wIiwibGxtc2xpbSIsIm1jcCJdfQ%3D%3D)
+[![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-dark.svg)](https://lmstudio.ai/install-mcp?name=llmslim&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsbG1zbGltW21jcF09PTEuMC4wIiwibGxtc2xpbSIsIm1jcCJdfQ%3D%3D)
+[![Install in Goose](https://goose-docs.ai/img/extension-install-dark.svg)](https://goose-docs.ai/extension?cmd=uvx&arg=--from&arg=llmslim%5Bmcp%5D%3D%3D1.0.0&arg=llmslim&arg=mcp&id=llmslim&name=LLMSlim&description=Long-term%20memory%20for%20agents%20with%20no%20LLM%20in%20the%20loop)
+[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=llmslim&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22llmslim%5Bmcp%5D%3D%3D1.0.0%22%2C%22llmslim%22%2C%22mcp%22%5D%7D)
 
 In Gemini CLI, `gemini extensions install https://github.com/Thanatos9404/llmslim` adds the same server.
 In VS Code, the [LLMSlim Memory extension](plugins/vscode) adds it to VS Code's MCP support (coming soon to the VS Code
@@ -1220,13 +1219,12 @@ llmslim document.txt --stats
 
 ## 📋 Changelog
 
-Release notes for every version, including 0.12.0, are in
+Release notes for every version, including 1.0.0, are in
 [CHANGELOG.md](CHANGELOG.md) and on
 [GitHub Releases](https://github.com/Thanatos9404/llmslim/releases).
 
-Upgrading from 0.12 to 1.0: [docs/UPGRADING.md](docs/UPGRADING.md) lists every change that can break code, every name
-that moved and where to import it from now, and how to try the release candidate
-(`pip install "llmslim==1.0.0rc1"`).
+Upgrading from 0.12 to 1.0: [docs/UPGRADING.md](docs/UPGRADING.md) lists every change that can break code, and every
+name that moved with where to import it from now.
 
 ---
 

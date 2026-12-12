@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.0.0] - 2026-12-14
+
+The first release with a stable public API (`docs/API_STABILITY.md`). This section covers everything since 0.12.0;
+1.0.0rc1 was its release candidate.
 
 ### Upgrading from 0.12
 Most code runs unchanged. These can break code or change a default; `docs/UPGRADING.md` covers each one, with what to
-do, every name that left an `__all__` and where to import it from now, and how to try the release candidate.
+do, and every name that left an `__all__` with where to import it from now.
 - **Python 3.10 or newer** (see Breaking). Python 3.10 is past its end of life too, and three dependencies of the
   `mongodb`, `semantic`, `transformers-cache`, `llamaindex` and `gptme` extras have security fixes only for Python
   3.11 and newer (`SECURITY.md`).
@@ -534,14 +537,14 @@ From a security review of 1.0's HTTP server, MCP server and proxy.
   first run stopped before anything was published. The build now gives the file a serial number made from the
   package name and version, validates it again, and checks for it on pull requests too.
 - **Token budgets ran over for Claude models.** Every budget was counted with tiktoken's `cl100k_base`, and the
-  docstring of `count_tokens` called that a close match for Claude. It is an OpenAI encoding: in one measurement
-  on `claude-haiku-5-5`, a prompt held 1.4 to 1.9 times the tokens it counted, so text fitted to a budget came out
-  well over it in the real prompt.
+  docstring of `count_tokens` called that a close match for Claude. It is an OpenAI encoding: Claude counts more tokens
+  for the same text, so the default count runs low for Claude models and text fitted to a budget came out well
+  over it in the real prompt.
   - Naming the model (see Added) counts Claude's tokens with an estimate made to run high: ASCII letters and
     white space at 1/2.1 of a token for each byte, one token for every other ASCII character, and 1, 2 or 4
-    tokens for a character outside ASCII, by its length in UTF-8. It is never below UTF-8 bytes / 2.1, the ratio
-    that did not count low in 731 checks against Anthropic's token counting endpoint (`claude-haiku-5-5`, chat
-    history and task logs in English), and it needs no tokenizer and no network. Digits and punctuation count
+    tokens for a character outside ASCII, by its length in UTF-8. It is never below UTF-8 bytes / 2.1, a floor
+    that did not count low when it was checked against Anthropic's token counting endpoint (`claude-haiku-5-5`,
+    chat history and task logs in English), and it needs no tokenizer and no network. Digits and punctuation count
     in full because they tokenize into short pieces: bytes / 2.1 alone comes out below even tiktoken's count
     on dense JSON, code and emoji. The estimate as it is was checked against real Claude token counts, tool
     output included, and never counted low in those checks.

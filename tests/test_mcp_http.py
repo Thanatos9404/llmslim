@@ -590,7 +590,7 @@ def test_oversized_bodies_are_413(memory):
         (b'{"hello": "world"}', {}),
         (b'{"jsonrpc": "2.0", "id": 1}', {}),
         (b'{"jsonrpc": "2.0", "id": 1, "method": 5}', {}),
-        (b"[" * 50_000 + b"]" * 50_000, {}),
+        pytest.param(b"[" * 50_000 + b"]" * 50_000, {}, id="deep-array"),
         (b"\xff\xfe\x00", {}),
         (json.dumps(INITIALIZE).encode(), {"content-type": "text/plain"}),
         (json.dumps(INITIALIZE).encode(), {"mcp-protocol-version": "1999-01-01"}),

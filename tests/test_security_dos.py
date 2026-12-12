@@ -73,6 +73,7 @@ def test_code_span_restoration_is_unchanged(monkeypatch):
         "](" * 50_000 + "[a](" * 25_000,
         "<a " * 40_000,  # <tag\s[^>]*> scanned to the end from every "<a"
     ],
+    ids=["lf", "space-lf", "crlf", "brackets", "labels", "links", "tags"],
 )
 def test_content_detection_is_linear(text):
     assert _seconds(analyze, text) < BOUND

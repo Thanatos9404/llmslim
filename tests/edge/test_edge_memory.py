@@ -281,6 +281,7 @@ def test_a_single_turn_at_any_budget(budget):
         "\U0001f1ee\U0001f1f3" * 10_000,  # flags: pairs of regional indicators
         "https://example.com/" + "a" * 60_000,  # a long URL
     ],
+    ids=["words", "chinese", "family", "combining", "flags", "url"],
 )
 @pytest.mark.parametrize("budget", [12, 40, 300])
 def test_a_very_long_single_turn_is_cut_to_the_budget_without_splitting_a_character(

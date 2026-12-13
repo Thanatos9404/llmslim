@@ -183,7 +183,7 @@ def stdio(tmp_path_factory):
         # A lone surrogate is not valid Unicode: the line can't be parsed, so nothing reaches a store.
         b'{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "remember", '
         b'"arguments": {"text": "bad \\ud800 text"}}}',
-        b"[" * 100_000 + b"]" * 100_000,
+        pytest.param(b"[" * 100_000 + b"]" * 100_000, id="deep-array"),
         b"\xef\xbb\xbf" + json.dumps(INITIALIZE).encode(),  # a byte-order mark before the message
     ],
 )

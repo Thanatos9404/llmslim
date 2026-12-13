@@ -1,24 +1,24 @@
 {
   "format": 1,
   "package": "llmslim",
-  "version": "0.12.0",
-  "unreleased": true,
+  "version": "1.0.0",
+  "unreleased": false,
   "generator": "scripts/api_reference.py",
   "pages": [
     {
       "slug": "api-llmslim",
       "title": "API reference: llmslim",
       "subtitle": "Every public name in the llmslim package, with its signature and docstring.",
-      "description": "Signatures, type annotations and docstrings of the 89 public names in llmslim, generated from the main branch (llmslim 0.12.0 and the changes since, not released yet).",
+      "description": "Signatures, type annotations and docstrings of the 89 public names in llmslim, generated from the source of llmslim 1.0.0.",
       "category": "API Reference",
       "searchIntent": "LLMSlim Python API reference for llmslim: signatures, parameters and return types.",
-      "lastUpdated": "October 2026",
+      "lastUpdated": "December 2026",
       "readingTime": "48 min read",
       "sections": [
         {
           "id": "about",
           "title": "About this reference",
-          "content": "Each entry is a name you import from llmslim: compression, context planning, the agent context runtime, cache planning, token counting and the rewrite engine. It shows the full signature with its type annotations, and the docstring. The page is generated from the main branch (llmslim 0.12.0 and the changes since, not released yet) by scripts/api_reference.py, so it changes only when the code does."
+          "content": "Each entry is a name you import from llmslim: compression, context planning, the agent context runtime, cache planning, token counting and the rewrite engine. It shows the full signature with its type annotations, and the docstring. The page is generated from the source of llmslim 1.0.0 by scripts/api_reference.py, so it changes only when the code does."
         },
         {
           "id": "compress",
@@ -237,7 +237,7 @@
           "codeSnippet": {
             "language": "python",
             "filename": "from llmslim import count_tokens",
-            "code": "def count_tokens(text: str, model: Optional[str] = None) -> int:\n    \"\"\"Count the number of tokens in ``text``.\n\n    Args:\n        text: The text to count tokens for.\n        model: Count as this model's family does (see :func:`token_counter_for`): a tiktoken encoding for OpenAI\n            models, an estimate made to count high rather than low for Claude, and the default count for Gemini and\n            any other model. ``None`` (the default) counts with the counter set by :func:`use_token_counter` or a\n            ``token_counter`` argument, if any, and otherwise with ``cl100k_base``. ``cl100k_base`` is an OpenAI\n            encoding and not Claude's tokenizer: Claude counted 1.4 to 1.9 times as many tokens on the same text\n            when it was measured.\n\n    Returns:\n        Token count (>= 0, or >= 1 for non-empty text with the built-in counters).\n\n    Note:\n        When ``tiktoken`` is unavailable the default count falls back to a character-based heuristic and emits a\n        single ``logging.warning`` (once per process; ``LLMSLIM_QUIET_TOKENIZER=1`` turns it off).  Use\n        :func:`get_active_token_counter_name` to query which counter is in effect.\n    \"\"\""
+            "code": "def count_tokens(text: str, model: Optional[str] = None) -> int:\n    \"\"\"Count the number of tokens in ``text``.\n\n    Args:\n        text: The text to count tokens for.\n        model: Count as this model's family does (see :func:`token_counter_for`): a tiktoken encoding for OpenAI\n            models, an estimate made to count high rather than low for Claude, and the default count for Gemini and\n            any other model. ``None`` (the default) counts with the counter set by :func:`use_token_counter` or a\n            ``token_counter`` argument, if any, and otherwise with ``cl100k_base``. ``cl100k_base`` is an OpenAI\n            encoding and not Claude's tokenizer: Claude counts more tokens for the same text, so this count\n            runs low for Claude models.\n\n    Returns:\n        Token count (>= 0, or >= 1 for non-empty text with the built-in counters).\n\n    Note:\n        When ``tiktoken`` is unavailable the default count falls back to a character-based heuristic and emits a\n        single ``logging.warning`` (once per process; ``LLMSLIM_QUIET_TOKENIZER=1`` turns it off).  Use\n        :func:`get_active_token_counter_name` to query which counter is in effect.\n    \"\"\""
           }
         },
         {
@@ -927,16 +927,16 @@
       "slug": "api-llmslim-memory",
       "title": "API reference: llmslim.memory",
       "subtitle": "Memory, its stores and its result types, with their signatures and docstrings.",
-      "description": "Signatures, type annotations and docstrings of the 24 public names in llmslim.memory, generated from the main branch (llmslim 0.12.0 and the changes since, not released yet).",
+      "description": "Signatures, type annotations and docstrings of the 24 public names in llmslim.memory, generated from the source of llmslim 1.0.0.",
       "category": "API Reference",
       "searchIntent": "LLMSlim Python API reference for llmslim.memory: signatures, parameters and return types.",
-      "lastUpdated": "October 2026",
+      "lastUpdated": "December 2026",
       "readingTime": "30 min read",
       "sections": [
         {
           "id": "about",
           "title": "About this reference",
-          "content": "Each entry is a name you import from llmslim.memory: agent memory with no LLM in the loop: Memory, its stores and its result types. It shows the full signature with its type annotations, and the docstring. The page is generated from the main branch (llmslim 0.12.0 and the changes since, not released yet) by scripts/api_reference.py, so it changes only when the code does."
+          "content": "Each entry is a name you import from llmslim.memory: agent memory with no LLM in the loop: Memory, its stores and its result types. It shows the full signature with its type annotations, and the docstring. The page is generated from the source of llmslim 1.0.0 by scripts/api_reference.py, so it changes only when the code does."
         },
         {
           "id": "addedturns",

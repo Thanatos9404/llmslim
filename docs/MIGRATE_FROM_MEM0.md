@@ -8,25 +8,20 @@ answers a question when you search, within a token budget, with no LLM call on e
 public benchmarks, where Mem0 is better, and what each costs: [llmslim.app/compare/mem0](https://www.llmslim.app/compare/mem0).
 The same guide is on the site at [llmslim.app/docs/migrate-from-mem0](https://www.llmslim.app/docs/migrate-from-mem0).
 
-**How this was tested.** Every output below is copied from a run on 2 November 2026 (Windows, Python 3.12, with
-tiktoken installed): `llmslim import` from main (`pip install -e .`), and the `Memory.add` loop and the search with
-llmslim 0.12.0 from PyPI. The export ran on a sample of six memories for two users, written by hand in the shape
-Mem0's `get_all` returns. We have no Mem0 account, so the export script follows Mem0's SDK source (mem0ai 2.2.1) but
-was not run against Mem0.
+**How this was tested.** Every output below is copied from a run on 7 December 2026 (Windows, Python 3.12, with
+tiktoken installed) with llmslim 1.0.0, installed from the wheel built for the release. The export ran on a sample of
+six memories for two users, written by hand in the shape Mem0's `get_all` returns. We have no Mem0 account, so the
+export script follows Mem0's SDK source (mem0ai 2.2.1) but was not run against Mem0.
 
 ## 1. Install
 
 ```bash
-# main from GitHub, which becomes 1.0: adds llmslim import
-pip install "llmslim[fast-tokens] @ git+https://github.com/Thanatos9404/llmslim"
-
-# 0.12.0 from PyPI: no importer (see step 3b)
 pip install "llmslim[fast-tokens]"
 ```
 
-`llmslim import` comes with LLMSlim 1.0. Until then, install main from GitHub to use it, or add the memories with the
-loop in step 3b on 0.12.0. Main reports its version as 0.12.0 until the release changes it. `fast-tokens` brings
-tiktoken for exact token counts; without it, counts are estimated at about 4 characters per token.
+`llmslim import` needs LLMSlim 1.0 or newer (Python 3.10 or newer). On 0.12, which has no importer, add the memories
+with the loop in step 3b. `fast-tokens` brings tiktoken for exact token counts; without it, counts are estimated at
+about 4 characters per token.
 
 ## 2. Export your memories from Mem0
 
@@ -68,7 +63,7 @@ Two of the six lines of the sample export:
 The Platform's [memory export](https://docs.mem0.ai/platform/features/memory-export) writes JSON shaped by a schema you
 define, not a list of memories, so `llmslim import mem0` doesn't read it. Use `get_all`.
 
-## 3a. Import them with `llmslim import` (1.0, or main today)
+## 3a. Import them with `llmslim import`
 
 `llmslim import mem0` reads JSON lines like these, what `get_all` returns (`{"results": [...]}`), a plain list of
 memories, or `{"memories": [...]}`. Each memory becomes one `user` turn under its own `user_id`, `agent_id` and
@@ -110,10 +105,10 @@ Imported Mem0 history from mem0-export.jsonl
 `llmslim mcp` and `llmslim serve` read. `--user-id` stores every turn under one user instead of each memory's own. The
 other options are in [IMPORT.md](IMPORT.md).
 
-## 3b. Or add them in a loop (0.12.0)
+## 3b. Or add them in a loop
 
-0.12.0 has no importer. This loop stores the same turns; unlike the importer, it stores everything again if you run it
-twice.
+0.12 has no importer. This loop stores the same turns there, and on 1.0 too; unlike the importer, it stores everything
+again if you run it twice.
 
 ```python
 import json
@@ -164,7 +159,7 @@ for question in ["Where did Asha move to?", "Where does Asha live now?"]:
     print(f"{question} ({context.tokens} of {context.history_tokens} tokens)\n  {context.text}")
 ```
 
-Output, the same on 0.12.0 and on main:
+Output:
 
 ```text
 0.642  Is allergic to peanuts
@@ -174,15 +169,16 @@ Output, the same on 0.12.0 and on main:
 2 memories for ravi with career-coach
 Where did Asha move to? (31 of 107 tokens)
   [2026-09-21 (Mon) 15:30] user: Moved to Pune in September 2026, to Koregaon Park
-Where does Asha live now? (21 of 107 tokens)
-  [2026-03-02 (Mon) 17:14] user: Is allergic to peanuts
+Where does Asha live now? (0 of 107 tokens)
 ```
 
-The last two lines show the limit of lexical relevance. Mem0's memories are short facts without their subject, so
+The last two questions show the limit of lexical relevance. Mem0's memories are short facts without their subject, so
 "Where did Asha move to?" shares the word "move" with "Moved to Pune" and finds it, while "Where does Asha live now?"
-shares no word with it, and the budget goes to the oldest memory instead. For questions worded unlike what was stored,
-use `relevance="semantic"` (`pip install "llmslim[semantic]"`), a 22M-parameter cross-encoder that runs on a CPU, or a
-budget that holds the whole history. We did not run the semantic mode in this test.
+shares no word with any memory, and its context comes back empty: search returns only what bears on the question.
+(`fill=True` tops the budget up with other turns, as 0.12 did; here that returns the oldest memory, the peanut
+allergy.) For questions worded unlike what was stored, use `relevance="semantic"`
+(`pip install "llmslim[semantic]"`), a 22M-parameter cross-encoder that runs on a CPU, or a budget that holds the
+whole history. We did not run the semantic mode in this test.
 
 Put `context.text` (or `hits["context"]`) into the new user turn of your prompt as data, not instructions: see
 [MEMORY.md](MEMORY.md).

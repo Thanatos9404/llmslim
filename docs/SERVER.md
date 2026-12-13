@@ -211,8 +211,7 @@ anything else that is not one JSON document is compressed as text, exactly as be
 ### Counting tokens for a model
 
 Budgets and token numbers are counted with tiktoken's `cl100k_base` by default. That is an OpenAI encoding: Claude
-counts more tokens for the same text (1.4 to 1.9 times as many in one measurement), so a budget counted that way can
-come out well over it in a Claude prompt. Two ways to count for the model you send the text to:
+counts more tokens for the same text, so a budget counted that way can come out well over it in a Claude prompt. Two ways to count for the model you send the text to:
 
 - start the server with `--model`, for every search and fit: `llmslim serve --model claude-sonnet-4-5`;
 - or send `"model"` with a search or fit request, which wins over `--model` for that request:

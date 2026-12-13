@@ -4,26 +4,24 @@ LLMSlim takes the security and integrity of prompt data seriously.
 
 ## Supported versions
 
-Security fixes go into the latest release only. Until 1.0.0 is released, that is the latest 0.12.x release. From
-1.0.0 on, it is the latest 1.x release, and 0.12.x gets no more fixes.
+Security fixes go into the latest release only: the latest 1.x release. 0.12.x and older releases get no more fixes.
 
 | Version | Supported |
 | --- | --- |
-| Latest 1.x, once 1.0.0 is released | :white_check_mark: |
-| 0.12.x, until 1.0.0 is released | :white_check_mark: |
+| Latest 1.x | :white_check_mark: |
 | Release candidates, such as 1.0.0rc1 | :x: (fixed in the release they lead to) |
-| < 0.12.0 | :x: |
+| < 1.0.0 | :x: |
 
 ### Python 3.10
 
 LLMSlim supports Python 3.10 and newer. Python 3.10 reached its end of life in October 2026, and three dependencies
 publish security fixes only in releases that need Python 3.11 or newer, so on 3.10 pip installs a release without the
-fix. `pip-audit` found these when 1.0.0rc1 was prepared (November 2026):
+fix. `pip-audit` found these when 1.0.0 was prepared (December 2026):
 
 | Package | Newest release for Python 3.10 | Fixed in (Python 3.11+) | Pulled in by the extras |
 | --- | --- | --- | --- |
-| dnspython | 2.8.0 | 2.9.0 | `mongodb` |
-| filelock | 4.1.0 | 4.2.1 | `semantic`, `transformers-cache` |
+| dnspython | 2.8.0 | 2.9.2 | `mongodb` |
+| filelock | 4.1.0 | 4.3.0 | `semantic`, `transformers-cache` |
 | pillow | 12.3.0 | 13.0.0 | `llamaindex`, `gptme` |
 
 `all` pulls in all three; the base install, none. If you use these extras, run Python 3.11 or newer. The same audit on

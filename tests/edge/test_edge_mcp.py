@@ -21,6 +21,7 @@ import queue
 import subprocess
 import sys
 import threading
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ hypothesis = pytest.importorskip("hypothesis")
 import httpx2  # noqa: E402
 from hypothesis import HealthCheck, given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
+from packaging.version import Version  # noqa: E402
 
 from llmslim import count_tokens  # noqa: E402
 from llmslim.mcp_server import build_server, http_app  # noqa: E402
@@ -399,15 +401,39 @@ def test_http_malformed_json_rpc_is_a_400_with_a_json_rpc_error(http, body):
         {"jsonrpc": "2.0", "method": "notifications/no-such-thing", "params": {"x": 1}},
         {"jsonrpc": "2.0", "id": 5, "result": {}},
         {"jsonrpc": "2.0", "id": 5, "error": {"code": 1, "message": "x"}},
-        # An id JSON-RPC doesn't allow makes the message a notification to the SDK: accepted, never answered.
-        {"jsonrpc": "2.0", "id": 1.5, "method": "ping"},
-        {"jsonrpc": "2.0", "id": None, "method": "ping"},
-        {"jsonrpc": "2.0", "id": {"a": 1}, "method": "ping"},
     ],
 )
 def test_http_notifications_and_responses_are_accepted_with_no_answer(http, body):
     response = _post(http, body)
     assert response.status_code == 202 and response.content == b""
+
+
+@pytest.mark.parametrize("request_id", [1.5, None, {"a": 1}, False, []])
+def test_http_invalid_request_id_never_dispatches_a_tool(http, request_id):
+    # Older SDKs (including those on Python 3.10) parse an invalid id as a
+    # notification. From MCP 2.4 the transport rejects it as an invalid request.
+    rejects_bad_id = Version(metadata.version("mcp")) >= Version("2.4")
+    before = http.memory.get_all(user_id="asha")
+    for body in (
+        {"jsonrpc": "2.0", "id": request_id, "method": "ping"},
+        _call("remember", {"text": "This must never be stored."}, request_id),
+    ):
+        response = _post(http, body)
+        if rejects_bad_id:
+            assert response.status_code == 400
+            error = response.json()
+            assert error["error"]["code"] == -32600
+            assert error.get("id") is None
+        else:
+            assert response.status_code == 202 and response.content == b""
+    assert http.memory.get_all(user_id="asha") == before
+
+
+@pytest.mark.parametrize("request_id", [0, "client-42"])
+def test_http_valid_request_id_is_preserved(http, request_id):
+    response = _post(http, {"jsonrpc": "2.0", "id": request_id, "method": "ping"})
+    assert response.status_code == 200
+    assert response.json() == {"jsonrpc": "2.0", "id": request_id, "result": {}}
 
 
 @pytest.mark.parametrize(

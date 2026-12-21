@@ -12,6 +12,8 @@ token budget you set. It runs as an MCP server, a Python library or a small HTTP
 [![MCP Registry: io.github.Thanatos9404/llmslim](https://img.shields.io/badge/MCP_Registry-io.github.Thanatos9404%2Fllmslim-0098FF?style=flat-square)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Thanatos9404/llmslim)
 [![License](https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square)](LICENSE)
 [![llmslim MCP server: quality and maintenance score on Glama](https://glama.ai/mcp/servers/Thanatos9404/llmslim/badges/score.svg)](https://glama.ai/mcp/servers/Thanatos9404/llmslim)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-thanatos9404-llmslim-7f592a4c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-thanatos9404-llmslim-7f592a4c)
+
 
 [**Examples**](examples/) • [**Documentation**](https://www.llmslim.app/docs) • [**Live Studio Playground**](https://www.llmslim.app) • [**Sarvam Integration**](https://www.llmslim.app/integrations/sarvam) • [**Benchmarks**](#-benchmarks--radical-transparency) • [**Changelog**](CHANGELOG.md)
 

@@ -170,7 +170,7 @@ reads `107 -> 72 tokens (32.7% fewer)`.
 | | **LLMSlim Core** | **LLMSlim Orbit** | **LLMSlim Vault** |
 |---|---|---|---|
 | What it is | The open-source library, MCP server and HTTP server | The hosted edition, run by us | The self-hosted edition, run in your own VPC (formerly LLMSlim Platform) |
-| Version | 1.0.0 | Opens from 15 December 2026 | 0.9.1 beta |
+| Availability | 1.0.0 | Private pilot | 0.9.1 beta |
 | License | MIT, this repository | Proprietary, paid plans | Proprietary, private beta |
 | Get it | `pip install llmslim` | Join the founding list at [llmslim.app/pricing](https://www.llmslim.app/pricing) | By invitation; not published to PyPI |
 | What it does | Compresses, plans, and traces model-visible context inside your Python process | A hosted memory API, remote MCP with OAuth for Claude.ai, ChatGPT, Cursor and Claude Code, team memory, a context console with traces and replay, and a truth timeline | Builds on Core: a verifiable timeline of agent state, explainable and replayable context decisions, and outcome-driven context policies that start in shadow mode |

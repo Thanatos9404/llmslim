@@ -7,10 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.0.0] - 2026-12-14
+## [1.0.0] - 2026-12-24
 
 The first release with a stable public API (`docs/API_STABILITY.md`). This section covers everything since 0.12.0;
-1.0.0rc1 was its release candidate.
+1.0.0rc1 was its release candidate. Since then the Hermes integration has stopped counting reasoning as
+fixed overhead and now preserves history when the available budget is zero.
 
 ### Upgrading from 0.12
 Most code runs unchanged. These can break code or change a default; `docs/UPGRADING.md` covers each one, with what to

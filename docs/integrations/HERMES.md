@@ -168,6 +168,13 @@ prose is compressed only as far as the budget requires.
 
 ## What it does
 
+Hermes can include replayed assistant reasoning in its prompt estimate. LLMSlim
+counts one readable field per turn (`reasoning_content`, falling back to
+`reasoning`) when estimating overhead. It never copies that text into the
+visible conversation. The fit summary measures visible text. A provider that
+replays reasoning can still report a larger prompt. If fixed request overhead
+leaves no message budget, the engine warns and returns the history unchanged.
+
 - **When.** `should_compress()` is true once the prompt reaches
   `threshold_percent` (75%) of the context window, using the token counts
   Hermes reports after each response.

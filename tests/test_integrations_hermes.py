@@ -113,6 +113,57 @@ def test_usage_and_thresholds():
     assert LLMSlimContextEngine(context_length=1000).threshold_tokens == 750
 
 
+@pytest.mark.parametrize("key", ["reasoning", "reasoning_content"])
+def test_replayed_reasoning_does_not_consume_the_visible_history_budget(key):
+    engine = _engine(context_length=100_000, target_percent=0.45)
+    messages = _conversation()
+    messages[3]["content"] = "tool output " * 500
+    messages[7]["content"] = "second result"
+    reasoning = " private " * 80_000
+    messages[2][key] = reasoning  # assistant tool call with no visible content
+    before = copy.deepcopy(messages)
+    current = _tokens(messages) + count_tokens(reasoning) + 320
+    assert engine.should_compress_preflight(messages)
+    assert engine.compress(messages, current_tokens=current) == before
+    assert engine.last_fit.budget == 44_680
+    assert not engine.last_fit.changed and engine.compression_count == 0
+    assert all("private" not in (text or "") for text in engine.last_fit.texts)
+    assert messages == before
+
+
+def test_reasoning_aliases_count_once_and_only_for_assistants():
+    count = hermes_adapter._reasoning_tokens
+    message = {"role": "assistant", "reasoning": "old", "reasoning_content": "new " * 20}
+    assert count(message) == count_tokens(message["reasoning_content"])
+    assert count({**message, "reasoning_content": "old"}) == count_tokens("old")
+    assert count({**message, "reasoning_content": "  "}) == count_tokens("old")
+    assert count({**message, "role": "user"}) == 0
+    assert count({"role": "assistant", "reasoning": [{"opaque": True}]}) == 0
+
+
+def test_provider_excluding_reasoning_still_compacts_visible_tool_results():
+    engine = _engine()
+    messages = _conversation()
+    messages[2]["reasoning_content"] = "private " * 5000
+    out = engine.compress(messages, current_tokens=_tokens(messages))
+    assert engine.last_fit.budget == 4000
+    assert engine.last_fit.changed and _tokens(out) <= 4000
+    assert out[2] is messages[2] and _tool_pairs(out) == _tool_pairs(messages)
+
+
+@pytest.mark.parametrize("overhead", [4000, 9000])
+def test_no_message_budget_preserves_history_even_when_forced(overhead, caplog):
+    engine = _engine()
+    messages = _conversation()
+    engine.compress(messages)
+    previous = engine.compression_count
+    before = copy.deepcopy(messages)
+    out = engine.compress(messages, current_tokens=_tokens(messages) + overhead, force=True)
+    assert out == before and all(a is b for a, b in zip(out, messages))
+    assert engine.compression_count == previous and engine.last_fit is None
+    assert "no message budget" in caplog.text
+
+
 def test_compress_keeps_head_tail_and_tool_pairs():
     engine = _engine()
     messages = _conversation()

@@ -171,7 +171,9 @@ class LLMSlimContextEngine(ContextEngine):
 
     def should_compress_preflight(self, messages: List[Dict[str, Any]]) -> bool:
         """Count the messages locally before the first API call of a turn."""
-        return self.should_compress(sum(count_tokens(_text(m)[0]) for m in messages))
+        return self.should_compress(
+            sum(count_tokens(_text(m)[0]) + _reasoning_tokens(m) for m in messages)
+        )
 
     def has_content_to_compress(self, messages: List[Dict[str, Any]]) -> bool:
         head_end, tail_start = self._bounds(messages)
@@ -204,8 +206,19 @@ class LLMSlimContextEngine(ContextEngine):
             return messages
         texts = [_text(message) for message in messages]
         message_tokens = sum(count_tokens(text) for text, _ in texts)
-        overhead = max(0, (current_tokens or 0) - message_tokens)
-        budget = max(0, int(self.context_length * self.target_percent) - overhead)
+        # Hermes may include replayed reasoning in its estimate even when a
+        # provider excludes it. It belongs to the messages, not to fixed
+        # request overhead. Never feed reasoning into the visible text fitter.
+        reasoning = sum(_reasoning_tokens(m) for m in messages)
+        overhead = max(0, (current_tokens or 0) - message_tokens - reasoning)
+        budget = int(self.context_length * self.target_percent) - overhead
+        if budget <= 0:
+            self.last_fit = None
+            logger.warning(
+                "LLMSlim context engine: request overhead leaves no message budget; "
+                "keeping history unchanged"
+            )
+            return messages
 
         frozen_end = self._unchanged_prefix(messages)
         fit: Optional[HistoryFit] = None
@@ -224,7 +237,7 @@ class LLMSlimContextEngine(ContextEngine):
                 budget,
                 focus_topic,
             )
-            if attempt.fits or attempt.tokens <= self.context_length - overhead:
+            if attempt.tokens + reasoning + overhead <= self.context_length:
                 fit = attempt
                 fit.kept_tool_round = True
         if fit is None:
@@ -364,6 +377,16 @@ def _text(message: Mapping[str, Any]) -> Tuple[str, bool]:
         ]
         return "\n".join(parts), False
     return "", False
+
+
+def _reasoning_tokens(message: Mapping[str, Any]) -> int:
+    """Hermes replays at most one readable reasoning field per assistant turn."""
+    if message.get("role") == "assistant":
+        for key in ("reasoning_content", "reasoning"):
+            value = message.get(key)
+            if isinstance(value, str) and value.strip():
+                return count_tokens(value)
+    return 0
 
 
 def _compressible(message: Mapping[str, Any]) -> bool:
